@@ -19,9 +19,13 @@ if (Test-Path $ENV_FILE) {
     }
 }
 
+# UTF-8 vystup z Pythonu do logu
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+
 # Spust backend s logovanim
 $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-Add-Content -Path $LOG -Value "`n[$timestamp] Backend spusten autostartem (Task Scheduler)"
+Add-Content -Path $LOG -Value "`n[$timestamp] Backend spusten autostartem (Task Scheduler)" -Encoding utf8
 
 Set-Location "$ROOT\travel-orders-server"
 & $PYTHON $APP >> $LOG 2>&1

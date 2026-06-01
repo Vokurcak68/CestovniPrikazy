@@ -7552,6 +7552,219 @@ def static_files(path):
     return send_file(FRONTEND_DIR / "index.html")
 
 
+def seed_sample_orders():
+    """Vytvoří vzorové cestovní příkazy (tuzemský + zahraniční) pokud ještě neexistují."""
+    try:
+        existing = run_psql_json("SELECT COUNT(*)::int AS cnt FROM travel.travel_order WHERE is_sample = true;")
+        if existing and int((existing or {}).get("cnt") or 0) > 0:
+            return
+
+        # Systémový uživatel pro vzorové příkazy
+        system_user = run_psql_json("""
+            WITH ins AS (
+                INSERT INTO travel.app_user(login_name, email, display_name, source_system, is_active)
+                VALUES ('vzory@system', 'vzory@system', 'Vzorové příkazy', 'local', false)
+                ON CONFLICT (login_name) DO UPDATE SET display_name = EXCLUDED.display_name
+                RETURNING id
+            )
+            SELECT json_build_object('id', id::text) FROM ins;
+        """)
+        if not system_user:
+            return
+        uid = system_user["id"]
+
+        # --- Vzor 1: Tuzemský ---
+        domestic = run_psql_json("""
+            WITH ins AS (
+                INSERT INTO travel.travel_order(
+                  order_no, owner_user_id, status, purpose, destination,
+                  planned_start_at, planned_end_at, is_sample
+                ) VALUES (
+                  'VZOR-TUZ-001', :'uid'::uuid, 'approved',
+                  'Obchodní schůzka s klientem',
+                  'Praha',
+                  '2026-06-10 07:00:00+02', '2026-06-10 18:30:00+02',
+                  true
+                )
+                ON CONFLICT (order_no) DO UPDATE SET is_sample = true
+                RETURNING id
+            )
+            SELECT json_build_object('id', id::text) FROM ins;
+        """, {"uid": uid})
+        if domestic:
+            did = domestic["id"]
+            run_psql_json("""
+                INSERT INTO travel.travel_route_line(
+                  travel_order_id, sequence_no,
+                  start_at, from_place, to_place, end_at,
+                  company_or_place, purpose, segment_type, transport_kind,
+                  km, fare_amount, lodging_amount, other_amount,
+                  free_meal_breakfast, free_meal_lunch, free_meal_dinner,
+                  calculated_hours, calculated_meal_amount, calculated_private_vehicle_amount, calculated_total_amount
+                ) VALUES
+                (:'did'::uuid, 1,
+                  '2026-06-10 07:00:00+02', 'Brno', 'Praha', '2026-06-10 09:00:00+02',
+                  'Klient a.s.', 'Obchodní jednání', 'domestic', 'private_car',
+                  210, 0, 0, 0, false, false, false,
+                  2.0, 0, 738.90, 738.90),
+                (:'did'::uuid, 2,
+                  '2026-06-10 16:30:00+02', 'Praha', 'Brno', '2026-06-10 18:30:00+02',
+                  NULL, NULL, 'domestic', 'private_car',
+                  210, 0, 0, 150, false, false, false,
+                  2.0, 0, 738.90, 888.90)
+                ON CONFLICT (travel_order_id, sequence_no) DO NOTHING;
+            """, {"did": did})
+            run_psql_json("""
+                INSERT INTO travel.travel_order_total(
+                  travel_order_id, total_km, total_hours,
+                  transport_amount, meal_amount, lodging_amount, other_amount,
+                  gross_amount, advance_amount, balance_amount, balance_rounded
+                ) VALUES (
+                  :'did'::uuid, 420, 11.5,
+                  1477.80, 140.00, 0, 150,
+                  1767.80, 0, 1767.80, 1768.00
+                )
+                ON CONFLICT (travel_order_id) DO NOTHING;
+            """, {"did": did})
+
+        # --- Vzor 2: Zahraniční ---
+        foreign = run_psql_json("""
+            WITH ins AS (
+                INSERT INTO travel.travel_order(
+                  order_no, owner_user_id, status, purpose, destination,
+                  planned_start_at, planned_end_at, currency_code, is_sample
+                ) VALUES (
+                  'VZOR-ZAH-001', :'uid'::uuid, 'approved',
+                  'Mezinárodní obchodní jednání',
+                  'Vídeň, Rakousko',
+                  '2026-06-17 06:30:00+02', '2026-06-18 19:00:00+02',
+                  'EUR', true
+                )
+                ON CONFLICT (order_no) DO UPDATE SET is_sample = true
+                RETURNING id
+            )
+            SELECT json_build_object('id', id::text) FROM ins;
+        """, {"uid": uid})
+        if foreign:
+            fid = foreign["id"]
+            run_psql_json("""
+                INSERT INTO travel.travel_route_line(
+                  travel_order_id, sequence_no,
+                  start_at, from_place, to_place, end_at,
+                  company_or_place, purpose, segment_type, transport_kind,
+                  foreign_country_code, foreign_country_name, foreign_meal_currency,
+                  foreign_meal_rate, foreign_exchange_rate, foreign_exchange_rate_date, foreign_meal_amount_czk,
+                  km, fare_amount, lodging_amount, other_amount,
+                  free_meal_breakfast, free_meal_lunch, free_meal_dinner,
+                  calculated_hours, calculated_meal_amount, calculated_private_vehicle_amount, calculated_total_amount
+                ) VALUES
+                (:'fid'::uuid, 1,
+                  '2026-06-17 06:30:00+02', 'Brno', 'Wien', '2026-06-17 09:00:00+02',
+                  'Partner GmbH', 'Obchodní jednání', 'foreign', 'private_car',
+                  'AT', 'Rakousko', 'EUR', 45.00, 25.315, '2026-06-17', 1139.18,
+                  135, 0, 0, 0, false, false, false,
+                  2.5, 1139.18, 474.75, 1613.93),
+                (:'fid'::uuid, 2,
+                  '2026-06-17 09:00:00+02', 'Wien', 'Wien', '2026-06-18 17:00:00+02',
+                  'Partner GmbH', 'Pracovní den na místě', 'foreign', 'private_car',
+                  'AT', 'Rakousko', 'EUR', 45.00, 25.315, '2026-06-17', 1139.18,
+                  0, 0, 2800, 0, false, false, false,
+                  32.0, 1139.18, 0, 3939.18),
+                (:'fid'::uuid, 3,
+                  '2026-06-18 17:00:00+02', 'Wien', 'Brno', '2026-06-18 19:30:00+02',
+                  NULL, NULL, 'foreign', 'private_car',
+                  'AT', 'Rakousko', 'EUR', 45.00, 25.315, '2026-06-18', 1139.18,
+                  135, 0, 0, 0, false, false, false,
+                  2.5, 1139.18, 474.75, 1613.93)
+                ON CONFLICT (travel_order_id, sequence_no) DO NOTHING;
+            """, {"fid": fid})
+            run_psql_json("""
+                INSERT INTO travel.travel_order_total(
+                  travel_order_id, total_km, total_hours,
+                  transport_amount, meal_amount, lodging_amount, other_amount,
+                  gross_amount, advance_amount, balance_amount, balance_rounded
+                ) VALUES (
+                  :'fid'::uuid, 270, 37.0,
+                  949.50, 3417.54, 2800, 0,
+                  7167.04, 0, 7167.04, 7167.00
+                )
+                ON CONFLICT (travel_order_id) DO NOTHING;
+            """, {"fid": fid})
+
+        print("[startup] Vzorové cestovní příkazy vytvořeny.")
+    except Exception as exc:
+        print(f"[startup] Seed vzorových příkazů přeskočen: {exc}")
+
+
+@app.get("/api/sample-orders")
+@require_auth
+def get_sample_orders():
+    sql = """
+      SELECT json_agg(t ORDER BY t."orderNo") AS result
+      FROM (
+        SELECT
+          o.id::text                    AS "id",
+          o.order_no                    AS "orderNo",
+          o.purpose                     AS "purpose",
+          o.destination                 AS "destination",
+          o.planned_start_at            AS "startAt",
+          o.planned_end_at              AS "endAt",
+          o.currency_code               AS "currencyCode",
+          totals.total_km               AS "totalKm",
+          totals.total_hours            AS "totalHours",
+          totals.transport_amount       AS "transportAmount",
+          totals.meal_amount            AS "mealAmount",
+          totals.lodging_amount         AS "lodgingAmount",
+          totals.other_amount           AS "otherAmount",
+          totals.gross_amount           AS "grossAmount",
+          COALESCE(
+            json_agg(
+              json_build_object(
+                'id',            rl.id::text,
+                'sequenceNo',    rl.sequence_no,
+                'startAt',       rl.start_at,
+                'from',          rl.from_place,
+                'to',            rl.to_place,
+                'endAt',         rl.end_at,
+                'company',       rl.company_or_place,
+                'purpose',       rl.purpose,
+                'segmentType',   rl.segment_type,
+                'transport',     rl.transport_kind,
+                'km',            rl.km,
+                'fareAmount',    rl.fare_amount,
+                'lodgingAmount', rl.lodging_amount,
+                'otherAmount',   rl.other_amount,
+                'foreignCountryCode',   rl.foreign_country_code,
+                'foreignCountryName',   rl.foreign_country_name,
+                'foreignCurrencyCode',  rl.foreign_meal_currency,
+                'foreignMealRate',      rl.foreign_meal_rate,
+                'foreignExchangeRate',  rl.foreign_exchange_rate,
+                'foreignMealAmountCzk', rl.foreign_meal_amount_czk,
+                'calculatedHours',      rl.calculated_hours,
+                'calculatedMealAmount', rl.calculated_meal_amount,
+                'calculatedVehicleAmount', rl.calculated_private_vehicle_amount,
+                'calculatedTotal',      rl.calculated_total_amount
+              ) ORDER BY rl.sequence_no
+            ) FILTER (WHERE rl.id IS NOT NULL),
+            '[]'::json
+          ) AS "routeLines"
+        FROM travel.travel_order o
+        LEFT JOIN travel.travel_order_total totals ON totals.travel_order_id = o.id
+        LEFT JOIN travel.travel_route_line rl ON rl.travel_order_id = o.id
+        WHERE o.is_sample = true
+        GROUP BY o.id, totals.travel_order_id
+      ) t;
+    """
+    rows = run_psql_json(sql)
+    if isinstance(rows, dict):
+        result = rows.get("result") or []
+    elif isinstance(rows, list):
+        result = rows
+    else:
+        result = []
+    return jsonify(result)
+
+
 if __name__ == "__main__":
     # Migrace: přidá nové sloupce pro jednotlivá jídla zdarma (pokud ještě neexistují).
     # Pokud aplikační uživatel nemá DDL oprávnění, migrace se přeskočí — spusť ručně jako postgres.
@@ -7564,6 +7777,17 @@ if __name__ == "__main__":
         """)
     except Exception as exc:
         print(f"[startup] Migrace přeskočena (spusť jako postgres nebo ručně): {exc}")
+    try:
+        run_psql_json("""
+            ALTER TABLE travel.travel_order
+              ADD COLUMN IF NOT EXISTS is_sample BOOLEAN NOT NULL DEFAULT FALSE;
+        """)
+    except Exception as exc:
+        print(f"[startup] Migrace is_sample přeskočena: {exc}")
+    try:
+        seed_sample_orders()
+    except Exception as exc:
+        print(f"[startup] seed_sample_orders failed: {exc}")
     app.run(
         host=APP_HOST,
         port=APP_PORT,

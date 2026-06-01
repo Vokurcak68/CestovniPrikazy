@@ -133,6 +133,12 @@ let profileState = {
   loaded: false,
   message: "",
 };
+let samplesState = {
+  orders: [],
+  selectedId: null,
+  loaded: false,
+  message: "",
+};
 let rateMonitorState = {
   loaded: false,
   message: "",
@@ -162,6 +168,7 @@ const els = {
   approvalsMode: document.getElementById("approvalsModeBtn"),
   profileMode: document.getElementById("profileModeBtn"),
   adminMode: document.getElementById("adminModeBtn"),
+  samplesMode: document.getElementById("samplesModeBtn"),
   approvalBadge: document.getElementById("approvalBadge"),
   userInfo: document.getElementById("userInfo"),
   logoutBtn: document.getElementById("logoutBtn"),
@@ -228,6 +235,7 @@ els.logoutBtn.addEventListener("click", logout);
     els.approvalsMode.addEventListener("click", () => setMode("approvals"));
     els.profileMode.addEventListener("click", () => setMode("profile"));
     els.adminMode.addEventListener("click", () => setMode("admin"));
+    els.samplesMode.addEventListener("click", () => setMode("samples"));
     els.search.addEventListener("input", renderList);
     els.statusFilter.addEventListener("change", renderList);
 
@@ -248,6 +256,13 @@ els.logoutBtn.addEventListener("click", logout);
         appMode = "requests";
         requestState.selectedId = null;
         renderRequests();
+        return;
+      }
+
+      const sampleItem = event.target.closest("[data-samples-action='select']");
+      if (sampleItem) {
+        samplesState.selectedId = sampleItem.dataset.sampleId;
+        renderSamples();
         return;
       }
 
@@ -428,6 +443,7 @@ function canAccessMode(mode) {
   if (mode === "admin") return can("admin");
   if (mode === "approvals") return can("approver") || can("admin") || can("accountant");
   if (mode === "profile") return API_ENABLED && Boolean(currentUser);
+  if (mode === "samples") return API_ENABLED && Boolean(currentUser);
   return true;
 }
 
@@ -454,6 +470,7 @@ function resetSessionScopedState() {
     message: "",
   };
   profileState = { data: null, loaded: false, message: "" };
+  samplesState = { orders: [], selectedId: null, loaded: false, message: "" };
   requestState = { items: [], selectedId: null, loaded: false, message: "" };
 }
 
@@ -947,6 +964,7 @@ function updateUserChrome() {
   els.profileMode.hidden = !API_ENABLED || !currentUser;
   els.approvalsMode.hidden = !API_ENABLED || !(can("approver") || can("admin") || can("accountant"));
   els.adminMode.hidden = !API_ENABLED || !can("admin");
+  els.samplesMode.hidden = !API_ENABLED || !currentUser;
 
   if (API_ENABLED && currentUser) {
     els.userInfo.hidden = false;
@@ -983,18 +1001,24 @@ function render() {
     return;
   }
 
+  if (appMode === "samples") {
+    renderSamples();
+    return;
+  }
+
   renderList();
   renderForm();
 }
 
 function updateModeButtons() {
   enforceAppModeAccess();
-  [els.ordersMode, els.requestsMode, els.approvalsMode, els.profileMode, els.adminMode].forEach((button) => button?.classList.remove("active"));
+  [els.ordersMode, els.requestsMode, els.approvalsMode, els.profileMode, els.adminMode, els.samplesMode].forEach((button) => button?.classList.remove("active"));
   if (appMode === "orders") els.ordersMode?.classList.add("active");
   if (appMode === "requests") els.requestsMode?.classList.add("active");
   if (appMode === "approvals") els.approvalsMode?.classList.add("active");
   if (appMode === "profile") els.profileMode?.classList.add("active");
   if (appMode === "admin") els.adminMode?.classList.add("active");
+  if (appMode === "samples") els.samplesMode?.classList.add("active");
 }
 
 function ensureRequestsModeButton() {
@@ -2835,6 +2859,149 @@ function approvalSidebar() {
   `;
 }
 
+async function renderSamples() {
+  els.empty.hidden = true;
+  els.form.hidden = false;
+
+  if (!samplesState.loaded) {
+    els.list.innerHTML = `<p class="note" style="padding:1rem">Načítám…</p>`;
+    els.form.innerHTML = `<div class="detail-column"><p class="note" style="padding:1rem">Načítání vzorů…</p></div>`;
+    await loadSamplesIfNeeded();
+    if (appMode !== "samples") return;
+    renderSamples();
+    return;
+  }
+
+  els.list.innerHTML = samplesSidebar();
+
+  const selected = samplesState.orders.find((o) => o.id === samplesState.selectedId);
+
+  els.form.innerHTML = `
+    <div class="detail-column">
+      <div class="form-header">
+        <div>
+          <h2>Vzorové cestovní příkazy</h2>
+          <div class="header-meta">
+            <span>Šablony pro vytvoření vlastního cestovního příkazu</span>
+          </div>
+        </div>
+      </div>
+      ${samplesState.message ? `<p class="inline-message">${escapeHtml(samplesState.message)}</p>` : ""}
+      ${selected ? sampleDetailSection(selected) : `<p class="note" style="padding:1rem">Vyberte vzorový příkaz ze seznamu vlevo.</p>`}
+    </div>
+  `;
+}
+
+function samplesSidebar() {
+  const orders = samplesState.orders || [];
+  if (!orders.length) {
+    return `<p class="note" style="padding:1rem">Žádné vzorové příkazy.</p>`;
+  }
+  return orders.map(sampleCard).join("");
+}
+
+function sampleCard(order) {
+  const isForeign = order.currencyCode && order.currencyCode !== "CZK";
+  const typeLabel = isForeign ? "Zahraniční" : "Tuzemský";
+  const isActive = samplesState.selectedId === order.id;
+  return `
+    <button type="button" class="order-list-item ${isActive ? "active" : ""}" data-samples-action="select" data-sample-id="${escapeHtml(order.id)}">
+      <span class="order-list-title">
+        <span>${escapeHtml(order.orderNo)}</span>
+        <span class="status-pill ${isForeign ? "status-settlement" : "status-approved"}">${escapeHtml(typeLabel)}</span>
+      </span>
+      <span class="order-list-meta">${escapeHtml(order.purpose || "Bez účelu")}</span>
+      <span class="order-list-meta">${escapeHtml(order.destination || "")} · ${formatCurrency(order.grossAmount || 0)}</span>
+    </button>
+  `;
+}
+
+function sampleDetailSection(order) {
+  const lines = order.routeLines || [];
+  const isForeign = order.currencyCode && order.currencyCode !== "CZK";
+
+  return `
+    <section class="order-overview">
+      <div class="overview-main">
+        <span class="overview-label">${escapeHtml(order.orderNo)}</span>
+        <strong>${escapeHtml(order.purpose || "Bez účelu")}</strong>
+        <span>${escapeHtml(order.destination || "")}</span>
+      </div>
+      <div class="overview-stats">
+        ${compactStat("Typ", "sampleType", isForeign ? "Zahraniční" : "Tuzemský")}
+        ${compactStat("km", "sampleKm", formatNumber(order.totalKm || 0, 0))}
+        ${compactStat("Celkem", "sampleTotal", formatCurrency(order.grossAmount || 0))}
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-header">
+        <h3>Trasa a výpočet</h3>
+        <button type="button" class="primary-btn" data-samples-action="use-as-base" data-sample-id="${escapeHtml(order.id)}">Použít jako základ</button>
+      </div>
+      <div class="section-body">
+        <div class="table-wrap">
+          <table class="calc-table approval-lines-table">
+            <thead>
+              <tr>
+                <th>Úsek</th>
+                <th>Čas</th>
+                <th>Typ</th>
+                <th>Doprava</th>
+                <th>km</th>
+                <th>Doprava Kč</th>
+                <th>Stravné Kč</th>
+                <th>Ubytování</th>
+                <th>Ostatní</th>
+                <th>Celkem</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${lines.length ? sampleRouteRows(lines) : `<tr><td colspan="10">Nejsou zadané žádné úseky cesty.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+        <div style="padding:0.5rem 0 0; text-align:right">
+          <strong>Celkem: ${formatCurrency(order.grossAmount || 0)}</strong>
+          ${order.totalKm ? ` &nbsp;·&nbsp; ${formatNumber(order.totalKm, 0)} km` : ""}
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-body">
+        <p class="note">Kliknutím na <strong>Použít jako základ</strong> vytvoříte nový pracovní cestovní příkaz přednaplněný trasou z tohoto vzoru. Budete ho moci upravit a doplnit vlastní údaje.</p>
+      </div>
+    </section>
+  `;
+}
+
+function sampleRouteRows(lines) {
+  return lines.map((line) => {
+    const isPrivate = (line.segmentType || "domestic") === "private";
+    const transport = isPrivate ? 0 : (line.calculatedVehicleAmount || 0);
+    const meal = isPrivate ? 0 : (line.calculatedMealAmount || 0);
+    const lodging = isPrivate ? 0 : (line.lodgingAmount || 0);
+    const other = isPrivate ? 0 : (line.otherAmount || 0);
+    const total = line.calculatedTotal || (transport + meal + lodging + other);
+    return `
+      <tr>
+        <td>
+          <strong>${escapeHtml(line.from || "Odkud")} → ${escapeHtml(line.to || "Kam")}</strong><br />
+          <small>${escapeHtml(line.company || line.purpose || "")}</small>
+        </td>
+        <td>${escapeHtml(formatDateTime(line.startAt))}<br /><small>${escapeHtml(formatDateTime(line.endAt))}</small></td>
+        <td>${escapeHtml(segmentTypeLabel(line.segmentType))}</td>
+        <td>${escapeHtml(TRANSPORT_OPTIONS[line.transport] || line.transport || "-")}</td>
+        <td>${formatNumber(line.km || 0, 0)}</td>
+        <td>${formatCurrency(transport)}</td>
+        <td>${formatCurrency(meal)}</td>
+        <td>${formatCurrency(lodging)}</td>
+        <td>${formatCurrency(other)}</td>
+        <td><strong>${formatCurrency(total)}</strong></td>
+      </tr>
+    `;
+  }).join("");
+}
+
 function approvalCard(item) {
   const stage = String(item.stage || "manager");
   const stageLabel = stage === "accounting" ? "Kontrola účetní" : "Finální schválení";
@@ -4386,6 +4553,18 @@ async function handleFormClick(event) {
     return;
   }
 
+  const samplesAction = event.target.closest("[data-samples-action]");
+  if (samplesAction) {
+    const action = samplesAction.dataset.samplesAction;
+    if (action === "select") {
+      samplesState.selectedId = samplesAction.dataset.sampleId;
+      renderSamples();
+    } else if (action === "use-as-base") {
+      await useAsBase(samplesAction.dataset.sampleId);
+    }
+    return;
+  }
+
   const requestApprovalAction = event.target.closest("[data-travel-request-action]");
   if (requestApprovalAction) {
     await decideTravelRequest(
@@ -5005,6 +5184,111 @@ async function duplicateOrder(order) {
 
   // API není dostupné nebo uživatel není přihlášený
   showToast("Duplikace vyžaduje připojení k serveru a přihlášení", "info");
+}
+
+async function loadSamplesIfNeeded() {
+  if (samplesState.loaded) return;
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  if (!token) return;
+  try {
+    const response = await fetch("/api/sample-orders", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) {
+      samplesState.orders = await response.json();
+      samplesState.loaded = true;
+      if (samplesState.orders.length && !samplesState.selectedId) {
+        samplesState.selectedId = samplesState.orders[0].id;
+      }
+    } else {
+      samplesState.message = "Nepodařilo se načíst vzorové příkazy.";
+      samplesState.loaded = true;
+    }
+  } catch {
+    samplesState.message = "Chyba při načítání vzorových příkazů.";
+    samplesState.loaded = true;
+  }
+}
+
+async function useAsBase(sampleId) {
+  const sample = samplesState.orders.find((o) => o.id === sampleId);
+  if (!sample) return;
+
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  if (!API_ENABLED || !token) {
+    showToast("Použití vzoru vyžaduje připojení k serveru a přihlášení", "info");
+    return;
+  }
+
+  try {
+    const response = await fetch("/api/travel-requests/my/approved-without-order", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      showToast("Chyba při načítání schválených žádostí", "error");
+      return;
+    }
+
+    const availableRequests = await response.json();
+    if (!availableRequests || availableRequests.length === 0) {
+      showToast("Nelze použít vzor – není dostupná žádná schválená žádost o služební cestu", "warning", 6000);
+      return;
+    }
+
+    const selectedRequest = await showTravelRequestSelectionDialog(availableRequests);
+    if (!selectedRequest) return;
+
+    const now = new Date().toISOString();
+    const order = createBlankOrder();
+
+    order.trip.purpose = sample.purpose || "";
+    order.trip.destination = sample.destination || "";
+    order.trip.startAt = sample.startAt || "";
+    order.trip.endAt = sample.endAt || "";
+    order.trip.reportDate = (sample.endAt || "").slice(0, 10) || order.trip.reportDate;
+    if (sample.currencyCode && sample.currencyCode !== "CZK") {
+      order.trip.currencyCode = sample.currencyCode;
+    }
+
+    order.travelRequestId = selectedRequest.id;
+    order.requestNo = selectedRequest.requestNo;
+
+    order.routeLines = (sample.routeLines || []).map((line) => ({
+      ...createBlankLine(line.transport || null),
+      from: line.from || "",
+      to: line.to || "",
+      startAt: line.startAt || "",
+      endAt: line.endAt || "",
+      company: line.company || "",
+      purpose: line.purpose || "",
+      segmentType: line.segmentType || "domestic",
+      transport: line.transport || "private_car",
+      km: line.km || 0,
+      countryCode: line.foreignCountryCode || "",
+      countryName: line.foreignCountryName || "",
+      foreignCurrencyCode: line.foreignCurrencyCode || "",
+      foreignMealRate: line.foreignMealRate || 0,
+      foreignExchangeRate: line.foreignExchangeRate || 1,
+    }));
+
+    order.history = [{ at: now, status: "draft", note: `Vytvořeno ze vzoru ${sample.orderNo}` }];
+
+    setMode("orders");
+    state.orders.unshift(order);
+    state.selectedId = order.id;
+    saveState();
+    render();
+
+    showToast(`Nový příkaz ${order.number} vytvořen ze vzoru ${sample.orderNo}`, "success");
+
+    try {
+      await syncDraftToServer(order);
+    } catch {
+      showToast("Příkaz vytvořen, ale nepodařilo se synchronizovat se serverem", "warning", 5000);
+    }
+  } catch {
+    showToast("Chyba při použití vzoru", "error");
+  }
 }
 
 /**
