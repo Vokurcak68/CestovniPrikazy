@@ -64,9 +64,9 @@ const CURRENCY_OPTIONS = {
 };
 
 const DEFAULT_RATES = {
-  validFrom: "2026-01-01",
+  validFrom: "2026-10-01",
   validTo: null,
-  regulationNo: "573/2025 Sb.",
+  regulationNo: "573/2025 Sb. ve znění 175/2026 Sb.",
   sourceUrl: "https://ppropo.mpsv.cz/Vyhlaska_573_2025",
   sourceNote: "Sazby dle vyhlášky MPSV pro tuzemské cestovní náhrady.",
   checkedAt: null,
@@ -77,9 +77,9 @@ const DEFAULT_RATES = {
     { key: "18_plus", label: "nad 18 hodin", min: 18, max: null, amount: 370, reductionPct: 25 },
   ],
   fuelPrices: {
-    ba95: 34.7,
+    ba95: 41.8,
     ba98: 39,
-    diesel: 34.1,
+    diesel: 44.5,
     electricity: 7.2,
   },
 };
@@ -144,7 +144,11 @@ let rateMonitorState = {
   message: "",
   monitor: null,
   rate: null,
+  proposals: [],
+  busy: false,
 };
+// Sady sazeb podle data (sazby se berou ke dni začátku pracovní cesty).
+const rateSetCache = {};
 let foreignTravelState = {
   loaded: false,
   date: "",
@@ -197,6 +201,7 @@ async function startApp() {
   ensureRequestsModeButton();
   await ensureCurrentDefaults();
   await loadLegislationRates();
+  await applyTripDateRates(getSelectedOrder());
   await loadForeignTravelReference(todayString());
   await refreshOwnedOrderStatuses();
 
@@ -287,6 +292,7 @@ els.logoutBtn.addEventListener("click", logout);
       attachmentFormVisible = false; // Hide attachment form when switching orders
       saveState();
       render();
+      refreshTripDateRates(getSelectedOrder());
     });
 
     els.form.addEventListener("input", handleFormInput);
@@ -662,19 +668,93 @@ async function refreshRateMonitor() {
   try {
     const response = await apiFetch("/api/rates/monitor/check", { method: "POST" });
     if (!response.ok) {
-      rateMonitorState.message = "Kontrolu sazeb může spustit jen administrátor.";
+      rateMonitorState.message = response.status === 403
+        ? "Kontrolu sazeb může spustit jen administrátor."
+        : "Kontrolu sazeb se nepodařilo spustit.";
       return;
     }
     const payload = await response.json();
     rateMonitorState.monitor = payload.monitor || null;
     rateMonitorState.rate = payload.rate || null;
-    if (payload.rate) {
-      state.rates = mergeRates(payload.rate);
-      saveState();
-    }
+    rateMonitorState.proposals = Array.isArray(payload.proposals) ? payload.proposals : [];
     rateMonitorState.message = payload.monitor?.effectiveMessage || "Kontrola sazeb proběhla.";
   } catch {
     rateMonitorState.message = "Kontrolu sazeb se nepodařilo spustit.";
+  }
+}
+
+async function applyOfficialRates(validFrom) {
+  if (!API_ENABLED || !currentUser || !validFrom) return;
+  try {
+    const response = await apiFetch("/api/rates/monitor/apply", {
+      method: "POST",
+      body: JSON.stringify({ validFrom }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      rateMonitorState.message = payload.message || "Uložení nových sazeb se nepodařilo.";
+      return;
+    }
+    rateMonitorState.monitor = payload.monitor || null;
+    rateMonitorState.rate = payload.rate || null;
+    rateMonitorState.proposals = [];
+    Object.keys(rateSetCache).forEach((key) => delete rateSetCache[key]);
+    const applied = payload.applied || {};
+    rateMonitorState.message = `Sazby podle vyhlášky ${applied.regulationNo || ""} byly uloženy s platností od ${formatDateOnly(applied.validFrom)}.`;
+  } catch {
+    rateMonitorState.message = "Uložení nových sazeb se nepodařilo.";
+  }
+}
+
+function orderRateDate(order) {
+  const tripStart = normalizeDateOnly(order?.trip?.startAt);
+  const lineStart = normalizeDateOnly(order?.routeLines?.find((line) => line.startAt)?.startAt);
+  return tripStart || lineStart || todayString();
+}
+
+// Načte sazby platné ke dni začátku cesty. U upravitelného příkazu přepíše ceny PHM v režimu „dle vyhlášky“
+// a základní náhradu, pokud nebyla ručně změněná. Vrací true, pokud se sazby změnily.
+async function applyTripDateRates(order) {
+  if (!API_ENABLED || !currentUser || !order) return false;
+  const date = orderRateDate(order);
+  let rate = rateSetCache[date];
+  if (!rate) {
+    try {
+      const response = await apiFetch(`/api/rates/current?date=${encodeURIComponent(date)}`);
+      if (!response.ok) return false;
+      rate = await response.json();
+      rateSetCache[date] = rate;
+    } catch {
+      return false;
+    }
+  }
+  const previous = state.rates;
+  const next = mergeRates(rate);
+  if (JSON.stringify(previous) === JSON.stringify(next)) return false;
+  state.rates = next;
+
+  if (canEditOrder(order)) {
+    const vehicle = order.vehicle || {};
+    if (!vehicle.basicKmRate || number(vehicle.basicKmRate) === number(previous.basicKmRate)) {
+      vehicle.basicKmRate = next.basicKmRate;
+    }
+    if ((vehicle.fuelPriceMode || "decree") === "decree") {
+      vehicle.fuelPrice = next.fuelPrices[vehicle.fuelType] || 0;
+    }
+    if ((vehicle.secondaryFuelPriceMode || "decree") === "decree" && vehicle.secondaryFuelType) {
+      vehicle.secondaryFuelPrice = next.fuelPrices[vehicle.secondaryFuelType] || 0;
+    }
+    touch(order);
+    queueDraftSync(order);
+  }
+  saveState();
+  return true;
+}
+
+async function refreshTripDateRates(order) {
+  if (await applyTripDateRates(order)) {
+    renderForm();
+    renderList();
   }
 }
 
@@ -2028,6 +2108,7 @@ function renderProfile() {
         <div class="section-body form-grid">
           ${profileField("Jméno", "display_name", profile.display_name || "")}
           ${profileField("E-mail", "email", profile.email || "", "email")}
+          ${profileSalutationField(profile)}
           ${profileField("Organizace", "organization_name", profile.organization_name || "")}
           ${profilePersonalNumberField(profile)}
           ${profileField("Středisko - kód", "cost_center_code", profile.cost_center_code || "")}
@@ -2167,6 +2248,18 @@ function profileField(label, field, value, type = "text", className = "") {
     <label class="${escapeHtml(className)}">
       <span>${escapeHtml(label)}</span>
       <input data-profile-field="${escapeHtml(field)}" type="${escapeHtml(type)}" value="${escapeHtml(value || "")}" />
+    </label>
+  `;
+}
+
+// Oslovení v e-mailech (5. pád). Prázdné = automaticky odvozené ze jména (zobrazeno jako nápověda).
+function profileSalutationField(profile) {
+  const auto = profile.email_salutation_auto || "";
+  const help = "Jak vás aplikace osloví v e-mailech, např. „Tome Zákazníku“. Nechte prázdné pro automatické oslovení podle jména.";
+  return `
+    <label>
+      <span>Oslovení v e-mailu<span class="help-icon" data-help="${escapeHtml(help)}" title="${escapeHtml(help)}">?</span></span>
+      <input data-profile-field="email_salutation" type="text" value="${escapeHtml(profile.email_salutation || "")}" placeholder="${escapeHtml(auto ? `Automaticky: ${auto}` : "Automaticky podle jména")}" />
     </label>
   `;
 }
@@ -2706,6 +2799,7 @@ function hydrateOrderFromServerSnapshot(order, serverOrder) {
       freeMealBreakfast: Boolean(line.freeMealBreakfast || false),
       freeMealLunch: Boolean(line.freeMealLunch || false),
       freeMealDinner: Boolean(line.freeMealDinner || false),
+      ...(line.mealDays && typeof line.mealDays === "object" ? { mealDays: line.mealDays } : {}),
     }));
     if (JSON.stringify(nextLines) !== JSON.stringify(order.routeLines || [])) {
       order.routeLines = nextLines;
@@ -3735,6 +3829,7 @@ function routesSection(order, calc) {
       </div>
       <div class="section-body">
         <div class="route-stack">${cards}</div>
+        <div class="meal-days trip-meal-days" data-trip-meal-days>${tripMealDaysTable(calc)}</div>
         <div class="helper-row">
           <button type="button" class="secondary-btn" data-action="sync-trip-dates">Převzít první a poslední čas</button>
         </div>
@@ -3783,13 +3878,8 @@ function routeCard(line, lineCalc, index, totalLines) {
         ${lineField("Jízdné", "fare", line.fare, "number", "0.01", "Náklady na dopravu (vlak, letadlo, taxi, atd.)")}
         ${lineField("Nocležné", "lodging", line.lodging, "number", "0.01", "Náklady na ubytování")}
         ${lineField("Vedlejší výdaje", "other", line.other, "number", "0.01", "Ostatní výdaje (parkování, telefon, atd.)")}
-        <fieldset class="free-meals-fieldset">
-          <legend>Jídla zdarma</legend>
-          <label class="checkbox-label"><input type="checkbox" data-line-field="freeMealBreakfast" ${line.freeMealBreakfast ? "checked" : ""} /> Snídaně</label>
-          <label class="checkbox-label"><input type="checkbox" data-line-field="freeMealLunch"     ${line.freeMealLunch     ? "checked" : ""} /> Oběd</label>
-          <label class="checkbox-label"><input type="checkbox" data-line-field="freeMealDinner"    ${line.freeMealDinner    ? "checked" : ""} /> Večeře</label>
-        </fieldset>
         ${foreignLineInfo(line, lineCalc)}
+        <div class="meal-days" data-meal-days>${mealDaysTable(line, lineCalc)}</div>
       </div>
       ${lastLineActions}
     </article>
@@ -3861,6 +3951,58 @@ function foreignLineInfo(line, lineCalc) {
       <span>Kurz: ${escapeHtml(formatExchangeRate(line.foreignExchangeRate || 1, line.foreignExchangeRateDate))}</span>
     </div>
   `;
+}
+
+// Zahraniční úsek: stravné po dnech pobytu v zahraničí. Tuzemské stravné je v tabulce za celý CP.
+function mealDaysTable(line, lineCalc) {
+  if ((line.segmentType || "domestic") !== "foreign") return "";
+  const days = lineCalc?.mealDays || [];
+  if (!days.length) {
+    return `<p class="meal-days-empty">Stravné po dnech se zobrazí po vyplnění odjezdu a příjezdu.</p>`;
+  }
+  return mealDaysTableHtml(days, "data-meal-day", normalizeCurrencyCode(line.foreignCurrencyCode || "EUR"));
+}
+
+function tripMealDaysTable(calc) {
+  const days = calc?.mealDays || [];
+  if (!days.length) return "";
+  return `
+    <h4 class="meal-days-title">Tuzemské stravné po dnech</h4>
+    ${mealDaysTableHtml(days, "data-trip-meal-day", "")}
+    <p class="meal-days-total">Celkem tuzemské stravné: <strong>${escapeHtml(formatCurrency(sum(days, "amount")))}</strong></p>
+  `;
+}
+
+function mealDaysTableHtml(days, dayAttribute, foreignCurrency) {
+  const mealCheckbox = (day, kind, label) => `
+    <label class="checkbox-label"><input type="checkbox" ${dayAttribute}="${escapeHtml(day.date)}" data-meal-kind="${kind}" ${day[kind] ? "checked" : ""} /> ${label}</label>`;
+  const rows = days.map((day) => `
+    <tr>
+      <td>${escapeHtml(formatMealDayDate(day.date))}</td>
+      <td>${escapeHtml(formatNumber(day.hours, 2))} h</td>
+      <td>${escapeHtml(day.bandLabel)}</td>
+      <td class="meal-days-checks">
+        ${mealCheckbox(day, "breakfast", "Snídaně")}
+        ${mealCheckbox(day, "lunch", "Oběd")}
+        ${mealCheckbox(day, "dinner", "Večeře")}
+      </td>
+      <td class="meal-days-amount">${foreignCurrency ? `${escapeHtml(formatCurrency(day.foreignAmount, foreignCurrency))} / ` : ""}${escapeHtml(formatCurrency(day.amount))}</td>
+    </tr>
+  `).join("");
+  return `
+    <table class="meal-days-table">
+      <thead>
+        <tr><th>Den</th><th>Hodin</th><th>Pásmo</th><th>Jídla zdarma</th><th>Stravné</th></tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+function formatMealDayDate(dateKey) {
+  const [year, month, day] = String(dateKey).split("-").map(Number);
+  if (!year || !month || !day) return dateKey;
+  return new Date(year, month - 1, day).toLocaleDateString("cs-CZ", { weekday: "short", day: "numeric", month: "numeric", year: "numeric" });
 }
 
 function routeTitle(line) {
@@ -4062,8 +4204,17 @@ function ratesSection() {
   const message = rateMonitorState.message || monitor?.message || "Kontrola sazeb ještě neproběhla.";
   const sourceUrl = monitor?.sourceUrl || state.rates.sourceUrl;
   const checkButton = API_ENABLED && can("admin")
-    ? `<button type="button" class="secondary-btn" data-action="check-rates">Zkontrolovat vyhlášku</button>`
+    ? `<button type="button" class="secondary-btn" data-action="check-rates">Zkontrolovat vyhlášku na MPSV</button>`
     : "";
+  const proposals = API_ENABLED && can("admin") ? rateMonitorState.proposals || [] : [];
+  const proposalHtml = proposals.map((proposal) => `
+    <div class="rate-proposal">
+      <strong>Vyhláška ${escapeHtml(proposal.regulationNo)} · účinnost od ${escapeHtml(formatDateOnly(proposal.validFrom))}</strong>
+      <ul>${(proposal.differences || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+      <button type="button" class="primary-btn" data-action="apply-official-rates" data-valid-from="${escapeHtml(proposal.validFrom)}">Uložit sazby od ${escapeHtml(formatDateOnly(proposal.validFrom))}</button>
+      <a href="${escapeHtml(proposal.sourceUrl)}" target="_blank" rel="noreferrer">Text vyhlášky</a>
+    </div>
+  `).join("");
 
   return `
     <section class="section">
@@ -4080,6 +4231,7 @@ function ratesSection() {
             <span class="monitor-pill ${monitorStatusClass(status)}">${escapeHtml(rateMonitorLabel(status))}</span>
             <h4>${escapeHtml(state.rates.regulationNo || "Vyhláška")}</h4>
             <p>${escapeHtml(message)}</p>
+            ${proposalHtml}
           </div>
           <div class="rate-source">
             <span>Platnost od ${escapeHtml(state.rates.validFrom || "")}</span>
@@ -4267,6 +4419,33 @@ async function handleFormInput(event) {
     return;
   }
 
+  const tripMealDayField = event.target.closest("[data-trip-meal-day]");
+  if (tripMealDayField) {
+    if (blockLockedOrderEdit(order)) return;
+    setTripMealDay(order, tripMealDayField.dataset.tripMealDay, tripMealDayField.dataset.mealKind, tripMealDayField.checked);
+    touch(order);
+    saveState();
+    queueDraftSync(order);
+    refreshDerivedUi(order);
+    renderList();
+    return;
+  }
+
+  const mealDayField = event.target.closest("[data-meal-day]");
+  if (mealDayField) {
+    if (blockLockedOrderEdit(order)) return;
+    const row = mealDayField.closest("[data-line-id]");
+    const line = order.routeLines.find((item) => item.id === row?.dataset.lineId);
+    if (!line) return;
+    setLineMealDay(line, mealDayField.dataset.mealDay, mealDayField.dataset.mealKind, mealDayField.checked);
+    touch(order);
+    saveState();
+    queueDraftSync(order);
+    refreshDerivedUi(order);
+    renderList();
+    return;
+  }
+
   const lineField = event.target.closest("[data-line-field]");
   if (lineField) {
     if (blockLockedOrderEdit(order)) return;
@@ -4274,6 +4453,10 @@ async function handleFormInput(event) {
     const line = order.routeLines.find((item) => item.id === row.dataset.lineId);
     if (!line) return;
     line[lineField.dataset.lineField] = parseInputValue(lineField);
+    if (["startAt", "endAt", "segmentType"].includes(lineField.dataset.lineField)) {
+      if ((line.segmentType || "domestic") === "foreign") syncLegacyFreeMeals(line);
+      syncDomesticLineFreeMeals(order);
+    }
     // Pokud uživatel zadal výdaj v cizí měně → automaticky přepočítat Kč pole
     const foreignToLocal = { fareForeign: "fare", lodgingForeign: "lodging", otherForeign: "other" };
     const czkKey = foreignToLocal[lineField.dataset.lineField];
@@ -4360,6 +4543,7 @@ async function handleFormInput(event) {
       renderForm();
     }
     if (pathField.dataset.path === "trip.startAt") {
+      await applyTripDateRates(order);
       await refreshForeignTravelReferenceForOrder(order);
       await refreshTripExchangeRate(order);
       refreshForeignLinesForOrder(order);
@@ -4691,8 +4875,18 @@ async function handleFormClick(event) {
     if (blockLockedOrderEdit(order)) return;
     syncTripDates(order);
   } else if (action === "check-rates") {
+    actionBtn.disabled = true;
+    actionBtn.textContent = "Kontroluji MPSV…";
     await refreshRateMonitor();
     renderForm();
+    return;
+  } else if (action === "apply-official-rates") {
+    actionBtn.disabled = true;
+    actionBtn.textContent = "Ukládám…";
+    await applyOfficialRates(actionBtn.dataset.validFrom);
+    await applyTripDateRates(order);
+    renderForm();
+    renderList();
     return;
   } else if (action === "reset-rates") {
     if (blockLockedOrderEdit(order)) return;
@@ -5718,7 +5912,14 @@ function refreshDerivedUi(order) {
     if (target && calc.lines[index]) {
       target.textContent = formatCurrency(calc.lines[index].total);
     }
+    const mealDays = row.querySelector("[data-meal-days]");
+    if (mealDays && line && calc.lines[index]) {
+      mealDays.innerHTML = mealDaysTable(line, calc.lines[index]);
+    }
   });
+
+  const tripMealDays = document.querySelector("[data-trip-meal-days]");
+  if (tripMealDays) tripMealDays.innerHTML = tripMealDaysTable(calc);
 
   updateSummaryValues(order, calc);
   updateOverview(order);
@@ -5789,7 +5990,8 @@ function updateOverview(order) {
 }
 
 function calculateOrder(order) {
-  const lines = order.routeLines.map((line) => calculateLine(order, line));
+  const tripMeals = tripDomesticMealAllowance(order);
+  const lines = order.routeLines.map((line, index) => calculateLine(order, line, tripMeals.byLine[index]));
   const attachmentTotals = calculateAttachmentTotals(order);
   const totalKm = sum(lines, "km");
   const totalHours = sum(lines, "hours");
@@ -5825,6 +6027,7 @@ function calculateOrder(order) {
     advance,
     balance,
     balanceRounded: Math.round(balance),
+    mealDays: tripMeals.days,
   };
 }
 
@@ -5844,7 +6047,7 @@ function calculateAttachmentTotals(order) {
   };
 }
 
-function calculateLine(order, line) {
+function calculateLine(order, line, domesticMeal = null) {
   const isPrivateSegment = (line.segmentType || "domestic") === "private";
   const isForeignSegment = (line.segmentType || "domestic") === "foreign";
   const hours = hoursBetween(line.startAt, line.endAt);
@@ -5853,10 +6056,10 @@ function calculateLine(order, line) {
   const lodging = isPrivateSegment ? 0 : number(line.lodging);
   const other = isPrivateSegment ? 0 : number(line.other);
   const meal = isPrivateSegment
-    ? { base: 0, reduction: 0, amount: 0, currency: "CZK", exchangeRate: 1, foreignAmount: 0 }
+    ? { base: 0, reduction: 0, amount: 0, currency: "CZK", exchangeRate: 1, foreignAmount: 0, days: [] }
     : isForeignSegment
-      ? foreignMealAllowance(line, line.freeMealBreakfast, line.freeMealLunch, line.freeMealDinner)
-      : mealAllowance(hours, line.freeMealBreakfast, line.freeMealLunch, line.freeMealDinner);
+      ? foreignMealAllowance(line)
+      : domesticMeal || { base: 0, reduction: 0, amount: 0, days: [] };
   const basicKmComp = !isPrivateSegment && line.transport === "private_car" ? km * getBasicKmRate(order) : 0;
   const fuelComp = !isPrivateSegment && line.transport === "private_car" ? km * getFuelKmRate(order) : 0;
   const privateComp = basicKmComp + fuelComp;
@@ -5875,6 +6078,7 @@ function calculateLine(order, line) {
     mealCurrency: meal.currency || "CZK",
     mealExchangeRate: meal.exchangeRate || 1,
     mealForeignAmount: meal.foreignAmount || 0,
+    mealDays: meal.days || [],
     basicKmComp,
     fuelComp,
     privateComp,
@@ -5882,56 +6086,258 @@ function calculateLine(order, line) {
   };
 }
 
-function foreignMealAllowance(line, breakfast, lunch, dinner) {
-  const mealRate = number(line.foreignMealRate); // základní sazba (plná)
-  const exchangeRate = positiveNumber(line.foreignExchangeRate, 1);
-  const currency = normalizeCurrencyCode(line.foreignCurrencyCode || "EUR");
-  const hours = hoursBetween(line.startAt, line.endAt);
+// Stravné se počítá za každý kalendářní den zvlášť (§ 163 a § 170 zákoníku práce).
+function splitIntoCalendarDays(startAt, endAt) {
+  if (!startAt || !endAt) return [];
+  const start = new Date(startAt);
+  const end = new Date(endAt);
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return [];
+  const days = [];
+  let cursor = start;
+  while (cursor < end && days.length < 366) {
+    const nextMidnight = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+    const segmentEnd = end < nextMidnight ? end : nextMidnight;
+    const hours = (segmentEnd - cursor) / 36e5;
+    if (hours > 0) days.push({ date: localDateKey(cursor), hours });
+    cursor = nextMidnight;
+  }
+  return days;
+}
 
-  // Pásmo podle doby v zahraničí — § 170 zákoníku práce
+function localDateKey(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// Jídla zdarma pro daný den. Starší úseky bez volby po dnech mají jednu volbu pro celý úsek.
+function lineMealDaySelection(line, date) {
+  if (line.mealDays && typeof line.mealDays === "object") {
+    const day = line.mealDays[date] || {};
+    return { breakfast: Boolean(day.breakfast), lunch: Boolean(day.lunch), dinner: Boolean(day.dinner) };
+  }
+  return {
+    breakfast: Boolean(line.freeMealBreakfast),
+    lunch: Boolean(line.freeMealLunch),
+    dinner: Boolean(line.freeMealDinner),
+  };
+}
+
+function setLineMealDay(line, date, kind, checked) {
+  const days = splitIntoCalendarDays(line.startAt, line.endAt);
+  const mealDays = {};
+  days.forEach((day) => {
+    mealDays[day.date] = lineMealDaySelection(line, day.date);
+  });
+  if (!mealDays[date]) mealDays[date] = { breakfast: false, lunch: false, dinner: false };
+  mealDays[date][kind] = Boolean(checked);
+  line.mealDays = mealDays;
+  syncLegacyFreeMeals(line);
+}
+
+// Souhrnné příznaky úseku (používá export do Helios) = jídlo zdarma alespoň v jednom dni.
+function syncLegacyFreeMeals(line) {
+  if (!line.mealDays || typeof line.mealDays !== "object") return;
+  const selections = splitIntoCalendarDays(line.startAt, line.endAt).map((day) => lineMealDaySelection(line, day.date));
+  line.freeMealBreakfast = selections.some((item) => item.breakfast);
+  line.freeMealLunch = selections.some((item) => item.lunch);
+  line.freeMealDinner = selections.some((item) => item.dinner);
+}
+
+function countFreeMeals(selection) {
+  return (selection.breakfast ? 1 : 0) + (selection.lunch ? 1 : 0) + (selection.dinner ? 1 : 0);
+}
+
+function foreignMealBand(hours) {
+  // Pásmo podle doby v zahraničí v daném dni — § 170 zákoníku práce
   // > 18 h → plná sazba, krácení 25 % za jídlo
   // 12–18 h → 2/3 sazby, krácení 35 % za jídlo
   //  1–12 h → 1/3 sazby, krácení 70 % za jídlo
   //   < 1 h → žádné stravné
-  let bandFraction, reductionPct, bandLabel;
-  if (hours > 18) {
-    bandFraction = 1;   reductionPct = 0.25; bandLabel = "Plná sazba (> 18 h)";
-  } else if (hours >= 12) {
-    bandFraction = 2/3; reductionPct = 0.35; bandLabel = "2/3 sazby (12–18 h)";
-  } else if (hours >= 1) {
-    bandFraction = 1/3; reductionPct = 0.70; bandLabel = "1/3 sazby (1–12 h)";
-  } else {
-    return { base: 0, reduction: 0, amount: 0, currency, exchangeRate, foreignAmount: 0, bandLabel: "Bez nároku (< 1 h)", hours };
-  }
+  if (hours > 18) return { fraction: 1, reductionPct: 0.25, label: "Plná sazba (> 18 h)" };
+  if (hours >= 12) return { fraction: 2 / 3, reductionPct: 0.35, label: "2/3 sazby (12–18 h)" };
+  if (hours >= 1) return { fraction: 1 / 3, reductionPct: 0.70, label: "1/3 sazby (1–12 h)" };
+  return null;
+}
 
-  const base = Math.round(mealRate * bandFraction * 100) / 100;
-  const meals = (breakfast ? 1 : 0) + (lunch ? 1 : 0) + (dinner ? 1 : 0);
-  const reduction = Math.min(base, Math.round(base * reductionPct * meals * 100) / 100);
-  const foreignAmount = Math.max(0, Math.round((base - reduction) * 100) / 100);
+function foreignMealAllowance(line) {
+  const mealRate = number(line.foreignMealRate); // základní sazba (plná)
+  const exchangeRate = positiveNumber(line.foreignExchangeRate, 1);
+  const currency = normalizeCurrencyCode(line.foreignCurrencyCode || "EUR");
 
+  const days = splitIntoCalendarDays(line.startAt, line.endAt).map((day) => {
+    const selection = lineMealDaySelection(line, day.date);
+    const band = foreignMealBand(day.hours);
+    if (!band) {
+      return { ...day, ...selection, bandLabel: "Bez nároku (< 1 h)", base: 0, reduction: 0, foreignAmount: 0, amount: 0 };
+    }
+    const base = Math.round(mealRate * band.fraction * 100) / 100;
+    const reduction = Math.min(base, Math.round(base * band.reductionPct * countFreeMeals(selection) * 100) / 100);
+    const foreignAmount = Math.max(0, Math.round((base - reduction) * 100) / 100);
+    return {
+      ...day,
+      ...selection,
+      bandLabel: band.label,
+      base,
+      reduction,
+      foreignAmount,
+      amount: Math.round(foreignAmount * exchangeRate * 100) / 100,
+    };
+  });
+
+  const base = Math.round(sum(days, "base") * 100) / 100;
+  const reduction = Math.round(sum(days, "reduction") * 100) / 100;
+  const foreignAmount = Math.round(sum(days, "foreignAmount") * 100) / 100;
   return {
     base,
     reduction,
     foreignAmount,
-    bandFraction,
-    bandLabel,
-    hours,
+    bandLabel: mealDaysLabel(days),
     amount: Math.round(foreignAmount * exchangeRate * 100) / 100,
     currency,
     exchangeRate,
+    days,
   };
 }
 
-function mealAllowance(hours, breakfast, lunch, dinner) {
-  const band = getMealBand(hours);
-  if (!band) return { base: 0, reduction: 0, amount: 0 };
-  const meals = (breakfast ? 1 : 0) + (lunch ? 1 : 0) + (dinner ? 1 : 0);
-  const reduction = Math.min(band.amount, band.amount * (band.reductionPct / 100) * meals);
+// Tuzemské stravné: za každý kalendářní den se sečte celá doba cesty (od prvního odjezdu
+// po poslední příjezd, včetně pobytu mezi úseky), bez času v zahraničních a soukromých úsecích.
+function tripDomesticMealAllowance(order) {
+  const lines = order.routeLines || [];
+  const intervals = lines.map((line, index) => {
+    const start = new Date(line.startAt);
+    const end = new Date(line.endAt);
+    if (!line.startAt || !line.endAt || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return null;
+    return { index, line, start, end, type: line.segmentType || "domestic" };
+  }).filter(Boolean);
+  const domestic = intervals.filter((item) => item.type === "domestic");
+  const byLine = lines.map(() => ({ base: 0, reduction: 0, amount: 0, days: [] }));
+  if (!domestic.length) return { days: [], byLine };
+
+  const tripStart = new Date(Math.min(...intervals.map((item) => item.start.getTime())));
+  const tripEnd = new Date(Math.max(...intervals.map((item) => item.end.getTime())));
+  const excluded = intervals.filter((item) => item.type !== "domestic");
+
+  const days = splitIntoCalendarDays(tripStart, tripEnd).map((day) => {
+    const dayStart = new Date(Math.max(dayStartOf(day.date).getTime(), tripStart.getTime()));
+    const dayEnd = new Date(Math.min(dayStartOf(day.date, 1).getTime(), tripEnd.getTime()));
+    const hours = Math.max(0, day.hours - overlapHours(excluded, dayStart, dayEnd));
+    const selection = tripMealDaySelection(order, day.date);
+    const lineIndex = mealDayLineIndex(domestic, dayStart, dayEnd);
+    const band = getMealBand(hours);
+    if (!band) {
+      return { date: day.date, hours, lineIndex, ...selection, bandLabel: "Bez nároku (< 5 h)", base: 0, reduction: 0, amount: 0 };
+    }
+    const reduction = Math.min(band.amount, band.amount * (band.reductionPct / 100) * countFreeMeals(selection));
+    return {
+      date: day.date,
+      hours,
+      lineIndex,
+      ...selection,
+      bandLabel: band.label || "",
+      base: band.amount,
+      reduction,
+      amount: Math.max(0, Math.round(band.amount - reduction)),
+    };
+  });
+
+  // Stravné dne se připíše úseku, ke kterému den patří (kvůli rozpadu po úsecích a exportu).
+  days.forEach((day) => {
+    const target = byLine[day.lineIndex];
+    target.base += day.base;
+    target.reduction += day.reduction;
+    target.amount += day.amount;
+    target.days.push(day);
+  });
+  byLine.forEach((item) => {
+    item.bandLabel = mealDaysLabel(item.days);
+  });
+  return { days, byLine };
+}
+
+function dayStartOf(dateKey, offsetDays = 0) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(year, month - 1, day + offsetDays);
+}
+
+function overlapHours(intervals, from, to) {
+  const clipped = intervals
+    .map((item) => [Math.max(item.start.getTime(), from.getTime()), Math.min(item.end.getTime(), to.getTime())])
+    .filter(([start, end]) => end > start)
+    .sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let cursor = -Infinity;
+  clipped.forEach(([start, end]) => {
+    const effectiveStart = Math.max(start, cursor);
+    if (end > effectiveStart) total += end - effectiveStart;
+    cursor = Math.max(cursor, end);
+  });
+  return total / 36e5;
+}
+
+// Úsek, ke kterému se den připíše: s největším časem v daném dni, jinak poslední úsek, který už začal.
+function mealDayLineIndex(domestic, dayStart, dayEnd) {
+  let best = null;
+  let bestOverlap = 0;
+  domestic.forEach((item) => {
+    const overlap = Math.min(item.end, dayEnd) - Math.max(item.start, dayStart);
+    if (overlap > bestOverlap) {
+      best = item;
+      bestOverlap = overlap;
+    }
+  });
+  if (best) return best.index;
+  const started = domestic.filter((item) => item.start < dayEnd);
+  return (started.at(-1) || domestic[0]).index;
+}
+
+// Jídla zdarma pro den celého CP. Starší příkazy měly volbu u úseků – převezme se z úseků daného dne.
+function tripMealDaySelection(order, date) {
+  const tripDays = order.trip?.mealDays;
+  if (tripDays && typeof tripDays === "object") {
+    const day = tripDays[date] || {};
+    return { breakfast: Boolean(day.breakfast), lunch: Boolean(day.lunch), dinner: Boolean(day.dinner) };
+  }
+  const dayStart = dayStartOf(date);
+  const dayEnd = dayStartOf(date, 1);
+  const selections = (order.routeLines || [])
+    .filter((line) => (line.segmentType || "domestic") === "domestic")
+    .filter((line) => new Date(line.startAt) < dayEnd && new Date(line.endAt) > dayStart)
+    .map((line) => lineMealDaySelection(line, date));
   return {
-    base: band.amount,
-    reduction,
-    amount: Math.max(0, Math.round(band.amount - reduction)),
+    breakfast: selections.some((item) => item.breakfast),
+    lunch: selections.some((item) => item.lunch),
+    dinner: selections.some((item) => item.dinner),
   };
+}
+
+function setTripMealDay(order, date, kind, checked) {
+  const mealDays = {};
+  calculateOrder(order).mealDays.forEach((day) => {
+    mealDays[day.date] = tripMealDaySelection(order, day.date);
+  });
+  if (!mealDays[date]) mealDays[date] = { breakfast: false, lunch: false, dinner: false };
+  mealDays[date][kind] = Boolean(checked);
+  order.trip.mealDays = mealDays;
+  syncDomesticLineFreeMeals(order);
+}
+
+// Souhrnné příznaky tuzemských úseků (používá export do Helios) = jídlo zdarma v některém z jeho dnů.
+function syncDomesticLineFreeMeals(order) {
+  if (!order.trip?.mealDays || typeof order.trip.mealDays !== "object") return;
+  const days = calculateOrder(order).mealDays;
+  (order.routeLines || []).forEach((line, index) => {
+    if ((line.segmentType || "domestic") !== "domestic") return;
+    const lineDays = days.filter((day) => day.lineIndex === index);
+    line.freeMealBreakfast = lineDays.some((day) => day.breakfast);
+    line.freeMealLunch = lineDays.some((day) => day.lunch);
+    line.freeMealDinner = lineDays.some((day) => day.dinner);
+  });
+}
+
+function mealDaysLabel(days) {
+  if (!days.length) return "";
+  if (days.length === 1) return days[0].bandLabel;
+  return `${days.length} kalendářní dny`;
 }
 
 function getMealBand(hours) {
@@ -6193,6 +6599,7 @@ function createBlankLine(transport = null) {
     freeMealBreakfast: false,
     freeMealLunch: false,
     freeMealDinner: false,
+    mealDays: {},
   };
 }
 
@@ -6377,6 +6784,13 @@ function normalizeDateOnly(value) {
   const text = String(value || "").trim();
   const match = text.match(/^\d{4}-\d{2}-\d{2}/);
   return match ? match[0] : "";
+}
+
+function formatDateOnly(value) {
+  const date = normalizeDateOnly(value);
+  if (!date) return "";
+  const [year, month, day] = date.split("-").map(Number);
+  return `${day}. ${month}. ${year}`;
 }
 
 function formatBytes(value) {

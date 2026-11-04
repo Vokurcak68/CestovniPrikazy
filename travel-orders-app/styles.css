@@ -777,6 +777,29 @@ textarea:focus {
   color: var(--muted);
 }
 
+/* Návrh nových sazeb stažených z MPSV */
+.rate-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #f0c36d;
+  border-radius: var(--radius);
+  background: #fff8e6;
+}
+
+.rate-proposal strong,
+.rate-proposal ul {
+  flex-basis: 100%;
+}
+
+.rate-proposal ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .monitor-pill {
   display: inline-flex;
   width: fit-content;
@@ -2380,22 +2403,59 @@ textarea:focus {
   background: linear-gradient(135deg, #2569e6, #00a6c9);
 }
 
-/* Jídla zdarma – skupina zaškrtávacích políček v úsecích cesty */
-.free-meals-fieldset {
-  border: 1px solid var(--border, #dde1e9);
-  border-radius: var(--radius, 6px);
-  padding: 6px 10px 8px;
-  margin: 0;
+/* Stravné po kalendářních dnech – jídla zdarma volená pro každý den */
+.meal-days {
+  grid-column: 1 / -1;
   min-width: 0;
+  overflow-x: auto;
 }
 
-.free-meals-fieldset legend {
+.meal-days-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.meal-days-table th,
+.meal-days-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line, #dde1e9);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.meal-days-table th {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-muted, #6b7280);
-  padding: 0 4px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.meal-days-table .meal-days-amount {
+  text-align: right;
+  font-weight: 600;
+}
+
+.trip-meal-days {
+  margin-top: 12px;
+}
+
+.meal-days-title {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+
+.meal-days-total {
+  margin: 8px 0 0;
+  text-align: right;
+  font-size: 0.875rem;
+}
+
+.meal-days-empty {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-muted, #6b7280);
 }
 
 .checkbox-label {

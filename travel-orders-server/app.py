@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
+import urllib.request
 from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
@@ -303,12 +304,12 @@ def send_verification_email(email: str, display_name: str, verification_url: str
         message["To"] = email
         message.set_charset("utf-8")
 
-        greeting = display_name or email
+        greeting = email_greeting(name=display_name)
 
         # Plain text version
         text_content = "\n".join(
             [
-                f"Dobrý den, {greeting},",
+                greeting,
                 "",
                 "pro dokončení registrace do aplikace Cestovní příkazy otevřete tento odkaz:",
                 "",
@@ -331,7 +332,7 @@ def send_verification_email(email: str, display_name: str, verification_url: str
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <h2 style="color: #2c3e50;">Ověření účtu pro Cestovní příkazy</h2>
-        <p>Dobrý den, <strong>{greeting}</strong>,</p>
+        <p>{html.escape(greeting)}</p>
         <p>pro dokončení registrace do aplikace Cestovní příkazy klikněte na tlačítko níže:</p>
         <div style="text-align: center; margin: 30px 0;">
             <a href="{verification_url}"
@@ -372,6 +373,68 @@ def send_verification_email(email: str, display_name: str, verification_url: str
     except Exception as e:
         print(f"ERROR sending verification email to {email}: {type(e).__name__}: {str(e)}")
         return False
+
+
+_VOCATIVE_EXCEPTIONS = {
+    "švec": "Ševče",
+    "bůh": "Bože",
+    "pavel": "Pavle",
+    "karel": "Karle",
+    "havel": "Havle",
+    "marcel": "Marceli",
+}
+_VOCATIVE_SOFTEN = {"d": "ď", "t": "ť", "n": "ň"}
+
+
+def _vocative_word(word: str, female: bool) -> str:
+    if not word or any(char.isdigit() for char in word) or "." in word or "@" in word:
+        return word
+    if "-" in word:
+        return "-".join(_vocative_word(part, female) for part in word.split("-"))
+    lower = word.lower()
+    if lower in _VOCATIVE_EXCEPTIONS:
+        return _VOCATIVE_EXCEPTIONS[lower] if word[:1].isupper() else _VOCATIVE_EXCEPTIONS[lower].lower()
+    last = lower[-1]
+    if last == "a":
+        return word[:-1] + "o"
+    if female or last in "áéíýůeiouy" or len(word) < 2:
+        return word
+    prev = lower[-2]
+    vowels = "aáeéěiíoóuúůyý"
+    if lower.endswith("ek") and len(word) > 3 and lower[-3] not in vowels:
+        return word[:-2] + "ku"
+    if lower.endswith("ěk") and len(word) > 3:
+        return word[:-3] + _VOCATIVE_SOFTEN.get(lower[-3], word[-3]) + "ku"
+    if lower.endswith("ec") and len(word) > 4:
+        return word[:-2] + "če"
+    if last in "khg" or lower.endswith("ch"):
+        return word + "u"
+    if last == "r":
+        return word[:-1] + ("ře" if prev not in vowels else "re")
+    if last == "l":
+        return word + ("i" if prev in "ie" else "e")
+    if last in "řšžčcjťďňxsz":
+        return word + "i"
+    if last in "nmdtbpfvw":
+        return word + "e"
+    return word
+
+
+def czech_vocative(name: str) -> str:
+    words = str(name or "").split()
+    if not words or "@" in name:
+        return ""
+    # Ženská příjmení (Nováková, Malá) – jména končící souhláskou se nesklonňují.
+    female = len(words) > 1 and words[-1].lower().endswith("á")
+    return " ".join(_vocative_word(word, female) for word in words)
+
+
+def email_greeting(contact: dict | None = None, name: str = "") -> str:
+    contact = contact or {}
+    salutation = str(contact.get("email_salutation") or "").strip()
+    if not salutation:
+        salutation = czech_vocative(name or contact.get("display_name") or "")
+    return f"Dobrý den, {salutation}," if salutation else "Dobrý den,"
 
 
 def send_app_email(to_email: str, subject: str, body: str) -> tuple[bool, str]:
@@ -895,6 +958,7 @@ def get_user_profile(user_id: str):
         'id', u.id::text,
         'login_name', u.login_name::text,
         'display_name', u.display_name,
+        'email_salutation', COALESCE(u.email_salutation, ''),
         'email', COALESCE(u.email::text, ''),
         'organization_name', COALESCE(ep.organization_name, ''),
         'personal_number', COALESCE(ep.personal_number, ''),
@@ -956,6 +1020,7 @@ def get_user_profile(user_id: str):
       WHERE u.id = :'user_id'::uuid;
     """
     profile = run_psql_json(sql, {"user_id": user_id})
+    profile["email_salutation_auto"] = czech_vocative(profile.get("display_name") or "")
     approvers = get_user_approver_options(user_id)
     profile["approver_options"] = approvers
     selected = next((approver for approver in approvers if approver.get("is_default")), None)
@@ -1073,6 +1138,10 @@ def save_profile_payload(
               WHEN u.source_system = 'helios' THEN 'mixed'::travel.user_source
               ELSE u.source_system
             END,
+            email_salutation = CASE
+              WHEN :'has_email_salutation' = 'true' THEN NULLIF(:'email_salutation', '')
+              ELSE u.email_salutation
+            END,
             helios_employee_id = COALESCE(NULLIF(:'helios_employee_id', ''), u.helios_employee_id),
             helios_personal_number = CASE WHEN :'source_system' = 'helios' THEN :'personal_number' ELSE u.helios_personal_number END,
             last_synced_at = CASE WHEN :'source_system' = 'helios' THEN now() ELSE u.last_synced_at END
@@ -1145,6 +1214,8 @@ def save_profile_payload(
             "user_id": user_id,
             "display_name": display_name,
             "email": email,
+            "has_email_salutation": "true" if "email_salutation" in payload else "false",
+            "email_salutation": str(payload.get("email_salutation") or "").strip(),
             "personal_number": personal_number,
             "address": payload.get("address") or "",
             "phone": payload.get("phone") or "",
@@ -1550,7 +1621,7 @@ def submit_travel_request(travel_request_id):
             to_email,
             f"Žádost o vycestování ke schválení: {submitted.get('requestNo')}",
             (
-                f"Dobrý den,\n\n"
+                f"{email_greeting(approver)}\n\n"
                 f"byla vám přiřazena žádost o vycestování {submitted.get('requestNo')} ke schválení.\n"
                 f"Odkaz: {link}\n"
             ),
@@ -1734,10 +1805,10 @@ def travel_request_decision(travel_request_id):
     err = ""
     if to_email:
         if decision.get("status") == "approved":
-            body = f"Dobrý den,\n\nvaše žádost {decision.get('requestNo')} byla schválena.\n"
+            body = f"{email_greeting(owner)}\n\nvaše žádost {decision.get('requestNo')} byla schválena.\n"
         else:
             body = (
-                f"Dobrý den,\n\nvaše žádost {decision.get('requestNo')} byla zamítnuta.\n"
+                f"{email_greeting(owner)}\n\nvaše žádost {decision.get('requestNo')} byla zamítnuta.\n"
                 f"Důvod: {decision.get('rejectionReason')}\n"
             )
         sent, err = send_app_email(to_email, f"Rozhodnutí o žádosti: {decision.get('requestNo')}", body)
@@ -3671,7 +3742,43 @@ def rate_monitor():
 @app.post("/api/rates/monitor/check")
 @require_role("admin")
 def check_rate_monitor():
-    return jsonify(build_rate_monitor_payload(update_db=True))
+    # Stáhne aktuální znění vyhlášky z MPSV a porovná ho se sazbami v databázi.
+    source_error = ""
+    official: dict = {"official": [], "proposals": []}
+    try:
+        official = check_official_rates()
+    except RateSourceError as exc:
+        source_error = str(exc)
+    payload = build_rate_monitor_payload(update_db=True)
+    payload["proposals"] = official["proposals"]
+    payload["official"] = official["official"]
+    if source_error:
+        payload["sourceError"] = source_error
+        payload["monitor"]["effectiveMessage"] = (
+            f"{source_error} Sazby v databázi zůstaly beze změny. "
+            + str(payload["monitor"].get("effectiveMessage") or "")
+        ).strip()
+    return jsonify(payload)
+
+
+@app.post("/api/rates/monitor/apply")
+@require_role("admin")
+def apply_rate_monitor():
+    # Uloží sazby z MPSV jako novou sadu platnou od data účinnosti vyhlášky.
+    requested = str((request.get_json(silent=True) or {}).get("validFrom") or "").strip()
+    try:
+        official_list = fetch_official_travel_rates()
+        official = next((item for item in official_list if item["validFrom"] == requested), None)
+        if not official:
+            return jsonify({"error": "rate_proposal_not_found", "message": "Vyhláška s tímto datem účinnosti už na MPSV není."}), 409
+        applied = apply_official_rates(official)
+        store_official_rates_in_monitor(official)
+    except RateSourceError as exc:
+        return jsonify({"error": "rate_source_failed", "message": str(exc)}), 502
+    payload = build_rate_monitor_payload(update_db=True)
+    payload["applied"] = {**applied, "validFrom": official["validFrom"], "regulationNo": official["regulationNo"]}
+    payload["proposals"] = []
+    return jsonify(payload)
 
 
 def get_current_rate_set(target_date: str = ""):
@@ -3790,40 +3897,369 @@ def build_rate_monitor_payload(update_db: bool = False):
     }
 
 
+def _rate_values_equal(left, right) -> bool:
+    return round(float(number_like(left)), 2) == round(float(number_like(right)), 2)
+
+
+def rate_set_differences(rate: dict | None, expected: dict) -> list[str]:
+    """Porovná sadu sazeb z DB s očekávanými hodnotami (z vyhlášky) a vrátí seznam rozdílů."""
+    if not rate:
+        return ["chybí sada sazeb"]
+    differences: list[str] = []
+    if number_like(expected.get("basicKmRate")) and not _rate_values_equal(expected.get("basicKmRate"), rate.get("basicKmRate")):
+        differences.append(f"základní náhrada {rate.get('basicKmRate')} → {expected.get('basicKmRate')} Kč/km")
+    current_prices = rate.get("fuelPrices") or {}
+    for fuel_type, expected_price in (expected.get("fuelPrices") or {}).items():
+        if not _rate_values_equal(expected_price, current_prices.get(fuel_type)):
+            differences.append(f"{FUEL_TYPE_LABELS.get(fuel_type, fuel_type)} {current_prices.get(fuel_type)} → {expected_price} Kč")
+    current_meals = {band.get("key"): band.get("amount") for band in rate.get("mealBands") or []}
+    for band_code, expected_amount in (expected.get("mealBands") or {}).items():
+        if not _rate_values_equal(expected_amount, current_meals.get(band_code)):
+            differences.append(f"stravné {MEAL_BAND_LABELS.get(band_code, band_code)} {current_meals.get(band_code)} → {expected_amount} Kč")
+    return differences
+
+
 def compare_rate_set_to_monitor(rate: dict | None, monitor: dict | None) -> tuple[str, str]:
     if not monitor:
-        return "unknown", "Monitor sazeb nenĂ­ inicializovanĂ˝."
-    if not rate:
-        return "missing", "Pro dneĹˇnĂ­ datum nenĂ­ v databĂˇzi aktivnĂ­ sada sazeb."
-
+        return "unknown", "Monitor sazeb není inicializovaný."
     expected = monitor.get("latestKnownPayload") or {}
-    expected_prices = expected.get("fuelPrices") or {}
-    current_prices = rate.get("fuelPrices") or {}
-    mismatches: list[str] = []
-
-    expected_basic = number_like(expected.get("basicKmRate"))
-    current_basic = number_like(rate.get("basicKmRate"))
-    if float(expected_basic) and round(float(expected_basic), 2) != round(float(current_basic), 2):
-        mismatches.append("zĂˇkladnĂ­ nĂˇhrada KÄŤ/km")
-
-    for fuel_type, expected_price in expected_prices.items():
-        current_price = current_prices.get(fuel_type)
-        if round(float(number_like(expected_price)), 2) != round(float(number_like(current_price)), 2):
-            mismatches.append(f"PHM {fuel_type}")
-
-    valid_from = str(rate.get("validFrom") or "")
     expected_valid_from = str(monitor.get("latestKnownValidFrom") or "")
-    if expected_valid_from and valid_from < expected_valid_from:
-        mismatches.append("účinnost sazeb")
-
-    if mismatches:
-        return (
-            "out_of_date",
-            "Lokální sazby se liší od poslední známé vyhlášky: " + ", ".join(mismatches) + ".",
-        )
+    # Porovnává se sada platná ke dni účinnosti poslední známé vyhlášky (u budoucí vyhlášky tedy budoucí sada).
+    if expected_valid_from:
+        rate = get_current_rate_set(expected_valid_from) or None
+    if not rate:
+        return "missing", "Pro datum účinnosti poslední vyhlášky není v databázi aktivní sada sazeb."
 
     source = str(monitor.get("latestKnownRegulationNo") or rate.get("regulationNo") or "aktuální vyhláška").rstrip(".")
-    return "ok", f"Lokální sazby odpovídají poslední známé vyhlášce {source}."
+    differences = rate_set_differences(rate, expected)
+    if differences:
+        valid_from_text = format_czech_date(expected_valid_from) if expected_valid_from else ""
+        suffix = f" (účinnost od {valid_from_text})" if valid_from_text else ""
+        return (
+            "out_of_date",
+            f"Sazby v aplikaci se liší od vyhlášky {source}{suffix}: " + ", ".join(differences) + ".",
+        )
+    return "ok", f"Sazby v aplikaci odpovídají vyhlášce {source}."
+
+
+# ==== Stažení sazeb cestovních náhrad z MPSV ====
+
+RATE_SOURCE_BASE_URL = "https://ppropo.mpsv.cz/"
+RATE_SOURCE_INDEX_URL = "https://ppropo.mpsv.cz/pravninormy"
+RATE_AMENDMENT_URL = "https://www.zakonyprolidi.cz/cs/{year}-{number}"
+FUEL_TYPE_LABELS = {"ba95": "benzin 95", "ba98": "benzin 98", "diesel": "nafta", "electricity": "elektřina"}
+MEAL_BAND_LABELS = {"5_12": "5–12 h", "12_18": "12–18 h", "18_plus": "nad 18 h"}
+CZECH_MONTHS = {
+    "ledna": 1, "února": 2, "března": 3, "dubna": 4, "května": 5, "června": 6,
+    "července": 7, "srpna": 8, "září": 9, "října": 10, "listopadu": 11, "prosince": 12,
+}
+
+
+class RateSourceError(Exception):
+    pass
+
+
+def format_czech_date(value: str) -> str:
+    try:
+        parsed = datetime.strptime(str(value)[:10], "%Y-%m-%d")
+    except ValueError:
+        return str(value)
+    return f"{parsed.day}. {parsed.month}. {parsed.year}"
+
+
+def fetch_web_page(url: str) -> tuple[str, str]:
+    """Vrátí (HTML, čistý text). MPSV občas spojení zahodí, proto více pokusů."""
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CestovniPrikazy", "Accept": "text/html"}
+    last_error: Exception | None = None
+    for _attempt in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
+                raw = response.read().decode("utf-8", "replace")
+            text = re.sub(r"(?s)<script.*?</script>|<style.*?</style>", " ", raw)
+            text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+            return raw, re.sub(r"\s+", " ", text)
+        except Exception as exc:  # síťové chyby, odpojení serveru
+            last_error = exc
+    raise RateSourceError(f"Nepodařilo se načíst {url}: {last_error}")
+
+
+def _parse_czk(value: str) -> float:
+    return float(value.replace(" ", "").replace("\xa0", "").replace(",", "."))
+
+
+def _parse_czech_date(text: str) -> str:
+    match = re.search(r"nabývá účinnosti dnem (\d{1,2})\.\s*([a-zěščřžýáíéůú]+)\s+(\d{4})", text)
+    if not match or match.group(2) not in CZECH_MONTHS:
+        return ""
+    return f"{int(match.group(3)):04d}-{CZECH_MONTHS[match.group(2)]:02d}-{int(match.group(1)):02d}"
+
+
+def _section(text: str, start: str, end: str) -> str:
+    start_index = text.find(start)
+    if start_index < 0:
+        return ""
+    end_index = text.find(end, start_index + len(start))
+    return text[start_index:end_index if end_index > 0 else None]
+
+
+def parse_travel_rate_decree(text: str) -> dict:
+    body_start = text.find("Plné znění")
+    body = text[body_start:] if body_start >= 0 else text
+    km = re.search(r"u osobních silničních motorových vozidel\s+([\d ]+(?:,\d+)?)\s*Kč", body)
+    meal_section = _section(body, "§ 2", "§ 3")
+    meals = re.findall(r"([\d ]+(?:,\d+)?)\s*Kč,\s*trvá-li pracovní cesta", meal_section)
+    fuel_section = _section(body, "§ 4", "§ 5")
+    fuel_patterns = {
+        "ba95": r"([\d ]+(?:,\d+)?)\s*Kč za 1 litr benzinu automobilového 95",
+        "ba98": r"([\d ]+(?:,\d+)?)\s*Kč za 1 litr benzinu automobilového 98",
+        "diesel": r"([\d ]+(?:,\d+)?)\s*Kč za 1 litr motorové nafty",
+        "electricity": r"([\d ]+(?:,\d+)?)\s*Kč za 1 kilowatthodinu elektřiny",
+    }
+    fuel_prices = {}
+    for fuel_type, pattern in fuel_patterns.items():
+        match = re.search(pattern, fuel_section)
+        if match:
+            fuel_prices[fuel_type] = _parse_czk(match.group(1))
+    if not km or len(meals) < 3 or "ba95" not in fuel_prices or "diesel" not in fuel_prices:
+        raise RateSourceError("Text vyhlášky MPSV má neočekávaný formát, sazby se nepodařilo přečíst.")
+    return {
+        "basicKmRate": _parse_czk(km.group(1)),
+        "fuelPrices": fuel_prices,
+        "mealBands": {"5_12": _parse_czk(meals[0]), "12_18": _parse_czk(meals[1]), "18_plus": _parse_czk(meals[2])},
+        "baseValidFrom": _parse_czech_date(body),
+    }
+
+
+def find_travel_rate_decrees(index_html: str) -> list[dict]:
+    decrees = []
+    for href, label in re.findall(r'(?s)<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', index_html):
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", label))).strip()
+        match = re.search(r"Vyhláška č\. (\d+)/(\d{4}) Sb\.,? o změně sazby základní náhrady.*pro rok (\d{4})", title)
+        if match:
+            decrees.append({
+                "number": int(match.group(1)),
+                "year": int(match.group(2)),
+                "forYear": int(match.group(3)),
+                "url": href if href.startswith("http") else RATE_SOURCE_BASE_URL + href.lstrip("/"),
+            })
+    return decrees
+
+
+def fetch_official_travel_rates() -> list[dict]:
+    """Načte z MPSV vyhlášky pro letošní a příští rok (v úplném znění) a vrátí sazby s datem účinnosti."""
+    index_html, _ = fetch_web_page(RATE_SOURCE_INDEX_URL)
+    this_year = datetime.now().year
+    decrees = [item for item in find_travel_rate_decrees(index_html) if item["forYear"] in (this_year, this_year + 1)]
+    if not decrees:
+        raise RateSourceError(f"Na stránce MPSV nebyla nalezena vyhláška o cestovních náhradách pro rok {this_year}.")
+
+    results = []
+    for decree in sorted({item["url"]: item for item in decrees}.values(), key=lambda item: item["forYear"]):
+        _, text = fetch_web_page(decree["url"])
+        rates = parse_travel_rate_decree(text)
+        title_match = re.search(rf"Vyhláška č\. {decree['number']}/{decree['year']} Sb\.,[^§]*?ve znění ((?:vyhlášky č\. \d+/\d{{4}} Sb\.(?: a |, )?)+)", text)
+        amendments = re.findall(r"č\. (\d+)/(\d{4}) Sb\.", title_match.group(1)) if title_match else []
+        base_no = f"{decree['number']}/{decree['year']} Sb."
+        regulation_no = base_no
+        valid_from = rates.pop("baseValidFrom")
+        source_url = decree["url"]
+        if amendments:
+            number, year = amendments[-1]
+            regulation_no = f"{base_no} ve znění {number}/{year} Sb."
+            source_url = RATE_AMENDMENT_URL.format(year=year, number=number)
+            _, amendment_text = fetch_web_page(source_url)
+            valid_from = _parse_czech_date(amendment_text)
+        if not valid_from:
+            raise RateSourceError(f"Nepodařilo se zjistit datum účinnosti vyhlášky {regulation_no}")
+        results.append({
+            **rates,
+            "validFrom": valid_from,
+            "regulationNo": regulation_no,
+            "sourceUrl": source_url,
+            "decreeUrl": decree["url"],
+            "forYear": decree["forYear"],
+        })
+    return results
+
+
+def store_official_rates_in_monitor(official: dict) -> None:
+    payload = {
+        "source": f"MPSV vyhláška {official['regulationNo']}",
+        "basicKmRate": official["basicKmRate"],
+        "fuelPrices": official["fuelPrices"],
+        "mealBands": official["mealBands"],
+        "sourceUrl": official["sourceUrl"],
+    }
+    run_psql_json(
+        """
+        WITH updated AS (
+          UPDATE travel.legislation_rate_monitor
+          SET latest_known_regulation_no = :'regulation_no',
+              latest_known_valid_from = :'valid_from'::date,
+              latest_known_payload = :'payload'::jsonb,
+              source_url = :'decree_url',
+              updated_at = now()
+          WHERE monitor_code = 'CZ_TRAVEL_RATES'
+          RETURNING id
+        )
+        SELECT jsonb_build_object('updated_count', count(*))::text FROM updated;
+        """,
+        {
+            "regulation_no": official["regulationNo"],
+            "valid_from": official["validFrom"],
+            "payload": json.dumps(payload, ensure_ascii=False),
+            "decree_url": official["decreeUrl"],
+        },
+    )
+
+
+def check_official_rates() -> dict:
+    """Stáhne sazby z MPSV, uloží je jako poslední známou vyhlášku a vrátí návrhy změn."""
+    official_list = fetch_official_travel_rates()
+    proposals = []
+    for official in official_list:
+        differences = rate_set_differences(get_current_rate_set(official["validFrom"]) or None, official)
+        if differences:
+            proposals.append({**official, "differences": differences})
+    # Monitor sleduje nejnovější vyhlášku s rozdílem, jinak nejnovější vůbec.
+    tracked = proposals[-1] if proposals else official_list[-1]
+    store_official_rates_in_monitor(tracked)
+    return {"official": official_list, "proposals": proposals}
+
+
+def apply_official_rates(official: dict) -> dict:
+    """Založí (nebo opraví) sadu sazeb platnou od data účinnosti vyhlášky.
+    Předchozí sada se ukončí den předem; stávající cestovní příkazy si ponechají své sazby."""
+    sql = """
+      WITH params AS (
+        SELECT :'valid_from'::date AS valid_from
+      ),
+      base AS (
+        SELECT rate_set.id, rate_set.valid_from
+        FROM travel.legislation_rate_set rate_set, params
+        WHERE rate_set.is_active AND rate_set.valid_from <= params.valid_from
+        ORDER BY rate_set.valid_from DESC
+        LIMIT 1
+      ),
+      next_set AS (
+        SELECT min(rate_set.valid_from) AS valid_from
+        FROM travel.legislation_rate_set rate_set, params
+        WHERE rate_set.is_active AND rate_set.valid_from > params.valid_from
+      ),
+      closed AS (
+        UPDATE travel.legislation_rate_set rate_set
+        SET valid_to = params.valid_from - 1
+        FROM base, params
+        WHERE rate_set.id = base.id AND base.valid_from < params.valid_from
+        RETURNING rate_set.id
+      ),
+      created AS (
+        INSERT INTO travel.legislation_rate_set (code, name, valid_from, valid_to, source_note, regulation_no, source_url, published_at, checked_at, is_active)
+        SELECT
+          'CZ-' || to_char(params.valid_from, 'YYYY-MM-DD'),
+          'Cestovní náhrady od ' || to_char(params.valid_from, 'FMDD. FMMM. YYYY'),
+          params.valid_from,
+          (SELECT valid_from - 1 FROM next_set),
+          'Vyhláška ' || :'regulation_no',
+          :'regulation_no',
+          :'source_url',
+          CURRENT_DATE,
+          now(),
+          true
+        FROM params, base
+        WHERE base.valid_from < params.valid_from
+        RETURNING id
+      ),
+      target AS (
+        SELECT id FROM created
+        UNION ALL
+        SELECT base.id FROM base, params WHERE base.valid_from = params.valid_from
+      ),
+      copied_km AS (
+        INSERT INTO travel.km_compensation_rate (rate_set_id, vehicle_kind, amount_per_km)
+        SELECT created.id, km.vehicle_kind, km.amount_per_km
+        FROM created, base JOIN travel.km_compensation_rate km ON km.rate_set_id = base.id
+        RETURNING 1
+      ),
+      copied_meal AS (
+        INSERT INTO travel.domestic_meal_rate (rate_set_id, band_code, hours_from, hours_to, amount, reduction_percent_per_free_meal)
+        SELECT created.id, meal.band_code, meal.hours_from, meal.hours_to, meal.amount, meal.reduction_percent_per_free_meal
+        FROM created, base JOIN travel.domestic_meal_rate meal ON meal.rate_set_id = base.id
+        RETURNING 1
+      ),
+      copied_fuel AS (
+        INSERT INTO travel.fuel_price_rate (rate_set_id, fuel_type, price_per_unit, unit)
+        SELECT created.id, fuel.fuel_type, fuel.price_per_unit, fuel.unit
+        FROM created, base JOIN travel.fuel_price_rate fuel ON fuel.rate_set_id = base.id
+        RETURNING 1
+      )
+      SELECT jsonb_build_object(
+        'rate_set_id', (SELECT id::text FROM target LIMIT 1),
+        'created', EXISTS (SELECT 1 FROM created),
+        'copied', (SELECT count(*) FROM copied_km) + (SELECT count(*) FROM copied_meal) + (SELECT count(*) FROM copied_fuel)
+      )::text;
+    """
+    result = run_psql_json(
+        sql,
+        {"valid_from": official["validFrom"], "regulation_no": official["regulationNo"], "source_url": official["sourceUrl"]},
+    ) or {}
+    rate_set_id = result.get("rate_set_id")
+    if not rate_set_id:
+        raise RateSourceError("Pro datum účinnosti nová sada nevznikla – v databázi chybí starší sada sazeb.")
+
+    # Hodnoty z vyhlášky (v druhém kroku, aby se po zkopírování řádků přepsaly).
+    run_psql_json(
+        """
+        WITH official AS (
+          SELECT :'payload'::jsonb AS value
+        ),
+        km AS (
+          UPDATE travel.km_compensation_rate km
+          SET amount_per_km = (official.value->>'basicKmRate')::numeric
+          FROM official
+          WHERE km.rate_set_id = :'rate_set_id'::uuid AND km.vehicle_kind = 'passenger_car'
+          RETURNING 1
+        ),
+        fuel AS (
+          UPDATE travel.fuel_price_rate fuel
+          SET price_per_unit = (official.value->'fuelPrices'->>fuel.fuel_type::text)::numeric
+          FROM official
+          WHERE fuel.rate_set_id = :'rate_set_id'::uuid
+            AND official.value->'fuelPrices' ? fuel.fuel_type::text
+          RETURNING 1
+        ),
+        meal AS (
+          UPDATE travel.domestic_meal_rate meal
+          SET amount = (official.value->'mealBands'->>meal.band_code)::numeric
+          FROM official
+          WHERE meal.rate_set_id = :'rate_set_id'::uuid
+            AND official.value->'mealBands' ? meal.band_code
+          RETURNING 1
+        ),
+        rate_set AS (
+          UPDATE travel.legislation_rate_set
+          SET regulation_no = :'regulation_no',
+              source_note = 'Vyhláška ' || :'regulation_no',
+              source_url = :'source_url',
+              checked_at = now()
+          WHERE id = :'rate_set_id'::uuid
+          RETURNING 1
+        )
+        SELECT jsonb_build_object(
+          'km', (SELECT count(*) FROM km),
+          'fuel', (SELECT count(*) FROM fuel),
+          'meal', (SELECT count(*) FROM meal),
+          'rate_set', (SELECT count(*) FROM rate_set)
+        )::text;
+        """,
+        {
+            "rate_set_id": rate_set_id,
+            "payload": json.dumps(official, ensure_ascii=False),
+            "regulation_no": official["regulationNo"],
+            "source_url": official["sourceUrl"],
+        },
+    )
+    return result
 
 
 @app.get("/api/admin/users/options")
@@ -4952,7 +5388,7 @@ def submit_travel_order():
         approver_emails_sql = """
           SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text
           FROM (
-            SELECT DISTINCT u.email::text AS email, u.display_name, ar.stage::text
+            SELECT DISTINCT u.email::text AS email, u.display_name, u.email_salutation, ar.stage::text
             FROM travel.approval_request ar
             JOIN travel.app_user u ON u.id = ar.approver_user_id
             WHERE ar.travel_order_id = :'travel_order_id'::uuid
@@ -4975,14 +5411,14 @@ def submit_travel_order():
                 if stage == "accounting":
                     subject = f"Cestovní příkaz ke kontrole: {result.get('order_no')}"
                     body = (
-                        f"Dobrý den,\n\n"
+                        f"{email_greeting(approver)}\n\n"
                         f"byl vám přiřazen cestovní příkaz {result.get('order_no')} ke kontrole účetní.\n"
                         f"Odkaz: {link}\n"
                     )
                 else:  # manager stage
                     subject = f"Cestovní příkaz ke schválení: {result.get('order_no')}"
                     body = (
-                        f"Dobrý den,\n\n"
+                        f"{email_greeting(approver)}\n\n"
                         f"byl vám přiřazen cestovní příkaz {result.get('order_no')} ke schválení.\n"
                         f"Odkaz: {link}\n"
                     )
@@ -5850,7 +6286,7 @@ def approval_decision(approval_request_id):
                 email_sent, _ = send_app_email(
                     to_email,
                     f"Cestovní příkaz ke schválení: {order_no}",
-                    f"Dobrý den,\n\ncestovní příkaz {order_no} prošel kontrolou účetní a čeká na vaše schválení.\n",
+                    f"{email_greeting(manager_contact)}\n\ncestovní příkaz {order_no} prošel kontrolou účetní a čeká na vaše schválení.\n",
                 )
             result["emailNextApproverSent"] = email_sent
             return jsonify({"decision": result})
@@ -5906,7 +6342,7 @@ def approval_decision(approval_request_id):
             email_sent, _ = send_app_email(
                 to_email,
                 f"Cestovní příkaz vrácen účetní: {order_no}",
-                f"Dobrý den,\n\ncestovní příkaz {order_no} byl vrácen účetní k doplnění.\nDůvod: {comment}\n",
+                f"{email_greeting(owner)}\n\ncestovní příkaz {order_no} byl vrácen účetní k doplnění.\nDůvod: {comment}\n",
             )
         result["emailOwnerSent"] = email_sent
         return jsonify({"decision": result})
@@ -5968,7 +6404,7 @@ def approval_decision(approval_request_id):
         email_sent, _ = send_app_email(
             to_email,
             f"Rozhodnutí o cestovním příkazu: {order_no}",
-            f"Dobrý den,\n\nváš cestovní příkaz {order_no} byl {text}\n",
+            f"{email_greeting(owner)}\n\nváš cestovní příkaz {order_no} byl {text}\n",
         )
     result["emailOwnerSent"] = email_sent
     if action == "approved":
@@ -7505,7 +7941,7 @@ def get_user_contact(user_id: str) -> dict:
     sql = """
       SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
       FROM (
-        SELECT id::text AS id, login_name::text AS login_name, email::text AS email, display_name
+        SELECT id::text AS id, login_name::text AS login_name, email::text AS email, display_name, email_salutation
         FROM travel.app_user
         WHERE id = :'user_id'::uuid
         LIMIT 1
@@ -7942,7 +8378,7 @@ if "_EMAIL_HOOKS_INSTALLED" not in globals():
         sql = """
           SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
           FROM (
-            SELECT id::text AS id, login_name::text AS login_name, email::text AS email, display_name
+            SELECT id::text AS id, login_name::text AS login_name, email::text AS email, display_name, email_salutation
             FROM travel.app_user
             WHERE id = :'user_id'::uuid
             LIMIT 1
@@ -7954,7 +8390,7 @@ if "_EMAIL_HOOKS_INSTALLED" not in globals():
         sql = """
           SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
           FROM (
-            SELECT o.id::text AS travel_order_id, o.order_no, u.id::text AS user_id, u.email::text AS email, u.display_name
+            SELECT o.id::text AS travel_order_id, o.order_no, u.id::text AS user_id, u.email::text AS email, u.display_name, u.email_salutation
             FROM travel.travel_order o
             JOIN travel.app_user u ON u.id = o.owner_user_id
             WHERE o.id = :'travel_order_id'::uuid
@@ -7987,7 +8423,7 @@ if "_EMAIL_HOOKS_INSTALLED" not in globals():
                     if to_email:
                         subject = f"cestovní příkaz ke schváleni: {order_no}"
                         body = (
-                            f"Dobrý den, {approver_name},\n\n"
+                            f"{email_greeting(approver)}\n\n"
                             f"cestovní příkaz {order_no} čeká na vaše schválení.\n"
                             f"Zadal: {requester_name}\n\n"
                             f"Otevřít aplikaci: {_app_base_url()}/approvals\n"
@@ -8034,7 +8470,7 @@ if "_EMAIL_HOOKS_INSTALLED" not in globals():
                         }
                         subject = f"Rozhodnutí o cestovním příkazu: {order_no}"
                         body = (
-                            f"Dobrý den, {owner_name},\n\n"
+                            f"{email_greeting(owner)}\n\n"
                             f"vas cestovní příkaz {order_no} byl: {action_map.get(action, action)}.\n\n"
                             f"Otevřít aplikaci: {_app_base_url()}/\n"
                         )
