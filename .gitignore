@@ -42,3 +42,6 @@ SAFE_BACKUP/
 Thumbs.db
 .vscode/
 nul
+
+# GitHub access tokens
+github_pat.txt
