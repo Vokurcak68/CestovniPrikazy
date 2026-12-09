@@ -2713,3 +2713,710 @@ body[data-app-mode="admin"] .sidebar .filters {
 .approval-total-strip .compact-stat strong {
   white-space: nowrap;
 }
+
+/* ===================================================================
+   Vzhled Oresi (podle oresi.cz): Oresi modra #102B7A, cervena #C62406
+   jen pro chyby/zamitnuti/odznaky, sede #5D5D5D/#CBCBCB/#EBEBEB,
+   pismo Montserrat, tlacitka ve tvaru pilulky, viditelny fokus,
+   dotykove plochy 44 px. Vrstva prepisuje puvodni styly vyse.
+   =================================================================== */
+:root {
+  --oresi-blue: #102B7A;
+  --oresi-blue-dark: #0B1F5C;
+  --oresi-red: #C62406;
+  --oresi-gray: #5D5D5D;
+  --oresi-gray-light: #CBCBCB;
+  --oresi-gray-lighter: #EBEBEB;
+  --bg: #F4F5F7;
+  --surface: #ffffff;
+  --surface-muted: #F1F2F5;
+  --ink: #111111;
+  --muted: #5D5D5D;
+  --line: #CBCBCB;
+  --line-strong: #8F8F8F;
+  --accent: #102B7A;
+  --accent-dark: #102B7A;
+  --accent-soft: #E7EBF6;
+  --accent-blue: #102B7A;
+  --accent-violet: #C62406;
+  --danger: #C62406;
+  --topbar-bg: #ffffff;
+  --topbar-bg-2: #ffffff;
+  --radius: 4px;
+  --pill: 9999px;
+  --focus: #102B7A;
+}
+
+body {
+  font-family: "Montserrat", "Segoe UI", Arial, sans-serif;
+  background: var(--oresi-gray-lighter);
+  color: var(--ink);
+}
+
+/* --- Hlavicka: bila s logem, pod ni modra navigace --- */
+.topbar {
+  background: #ffffff;
+  color: var(--ink);
+  border-bottom: 1px solid var(--oresi-gray-light);
+}
+
+.client-logo {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.topbar h1 {
+  color: var(--oresi-blue);
+  font-weight: 800;
+}
+
+.eyebrow {
+  color: var(--oresi-gray);
+  font-weight: 600;
+}
+
+.maker-badge {
+  border-left-color: var(--oresi-gray-light);
+}
+
+.maker-badge span {
+  color: var(--oresi-gray);
+  font-size: 11px;
+}
+
+.icon-text-btn {
+  background: transparent;
+  color: #E4E9F6;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.icon-text-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.mode-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: transparent;
+  font-weight: 800;
+  box-shadow: inset 0 -3px 0 #ffffff;
+}
+
+.nav-badge {
+  background: var(--oresi-red);
+  color: #ffffff;
+}
+
+.user-info {
+  color: #ffffff;
+  border-left-color: rgba(255, 255, 255, 0.35);
+}
+
+@media (min-width: 761px) {
+  .topbar-inner {
+    flex-wrap: wrap;
+    padding-bottom: 0;
+    row-gap: 10px;
+  }
+
+  .top-actions {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    gap: 2px;
+    padding: 4px 0;
+    background: var(--oresi-blue);
+    /* modry pas pres celou sirku okna, i kdyz je obsah zuzeny */
+    box-shadow: 0 0 0 100vmax var(--oresi-blue);
+    clip-path: inset(0 -100vmax);
+  }
+
+  .top-actions > .icon-text-btn {
+    min-height: 40px;
+    border-radius: var(--radius);
+    padding: 7px 14px;
+  }
+
+  .user-info {
+    margin-left: auto;
+  }
+}
+
+/* --- Tlacitka --- */
+.primary-btn,
+.secondary-btn,
+.status-btn,
+.table-icon-btn {
+  min-height: 36px;
+  border-radius: var(--pill);
+  font-weight: 700;
+  padding: 7px 16px;
+}
+
+.primary-btn {
+  background: var(--oresi-blue);
+  border: 2px solid var(--oresi-blue);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.primary-btn:hover {
+  background: var(--oresi-blue-dark);
+  border-color: var(--oresi-blue-dark);
+}
+
+.secondary-btn {
+  background: #ffffff;
+  border: 2px solid var(--oresi-blue);
+  color: var(--oresi-blue);
+}
+
+.secondary-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--oresi-blue);
+  color: var(--oresi-blue);
+}
+
+.status-btn {
+  border-width: 2px;
+}
+
+.status-btn.danger {
+  border-color: var(--oresi-red);
+  color: var(--oresi-red);
+  background: #ffffff;
+}
+
+.status-btn.danger:hover {
+  background: #FBEAE6;
+}
+
+.primary-btn:disabled,
+.secondary-btn:disabled,
+.status-btn:disabled {
+  opacity: 1;
+  background: var(--oresi-gray-lighter);
+  border-color: var(--oresi-gray-light);
+  color: var(--oresi-gray);
+  cursor: not-allowed;
+}
+
+/* --- Fokus z klavesnice: vzdy viditelny --- */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.top-actions :focus-visible {
+  outline-color: #ffffff;
+  outline-offset: -3px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--oresi-blue);
+  outline: 3px solid rgba(16, 43, 122, 0.35);
+  outline-offset: 1px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--oresi-blue);
+}
+
+input,
+select,
+textarea {
+  border-color: var(--line-strong);
+}
+
+/* --- Seznamy a stavy --- */
+.order-list-item.active {
+  border-color: var(--oresi-blue);
+  box-shadow: inset 0 0 0 1px var(--oresi-blue);
+  background: var(--accent-soft);
+}
+
+.status-submitted {
+  background: var(--accent-soft);
+  color: var(--oresi-blue);
+}
+
+.status-rejected {
+  background: #FBEAE6;
+  color: var(--oresi-red);
+}
+
+.section-header h3,
+.form-header h2 {
+  color: var(--oresi-blue);
+}
+
+/* --- Dotykove ovladani: plochy 44 px --- */
+@media (pointer: coarse) {
+  .primary-btn,
+  .secondary-btn,
+  .status-btn,
+  .table-icon-btn,
+  .icon-text-btn {
+    min-height: 44px;
+  }
+
+  input,
+  select,
+  textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  textarea {
+    min-height: 88px;
+  }
+}
+
+/* --- Mobil: spodni navigace bila s modrym textem --- */
+@media (max-width: 760px) {
+  .top-actions {
+    background: #ffffff;
+    border-top: 1px solid var(--oresi-gray-light);
+    box-shadow: 0 -6px 18px rgba(16, 43, 122, 0.10);
+  }
+
+  .top-actions > button {
+    min-height: 44px;
+    color: var(--oresi-gray);
+    font-weight: 600;
+    border-radius: var(--radius);
+  }
+
+  .top-actions > button:hover {
+    background: var(--accent-soft);
+    color: var(--oresi-blue);
+  }
+
+  .top-actions > .mode-btn.active {
+    background: var(--accent-soft);
+    color: var(--oresi-blue);
+    font-weight: 800;
+    box-shadow: inset 0 3px 0 var(--oresi-blue);
+  }
+
+  .top-actions :focus-visible {
+    outline-color: var(--oresi-blue);
+    outline-offset: 1px;
+  }
+}
+
+/* drobne texty nejmene 12 px */
+.route-foreign-info .foreign-band-label,
+.foreign-expense-label {
+  font-size: 12px;
+}
+
+/* pred prihlasenim navigace nema smysl (a prekryva ji prihlasovaci panel) */
+.login-mode .top-actions {
+  display: none;
+}
+
+.tabbar {
+  background: #ffffff;
+}
+
+.tab-button.active {
+  border-color: var(--oresi-blue);
+  color: var(--oresi-blue);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -3px 0 var(--oresi-blue);
+  font-weight: 800;
+}
+
+.tab-button.active span {
+  background: var(--oresi-blue);
+  color: #ffffff;
+}
+
+.sidebar {
+  background: var(--bg);
+  border-right-color: var(--oresi-gray-light);
+}
+
+a.icon-text-btn {
+  text-decoration: none;
+}
+
+/* ===================================================================
+   Doladeni podle Oresi Academy: hranate prvky, cervene hlavni tlacitko,
+   hlavicka "logo | NAZEV", modry pas s cervenou linkou, svetle sede pozadi.
+   =================================================================== */
+:root {
+  --radius: 2px;
+  --pill: 2px;
+  --bg: #F5F5F5;
+  --line: #D9D9D9;
+  --oresi-red-dark: #A51E05;
+}
+
+body {
+  background: var(--bg);
+}
+
+/* Hlavicka */
+.topbar {
+  border-bottom: 1px solid #E3E3E3;
+}
+
+.brand-lockup {
+  flex: 1 1 auto;
+  gap: 16px;
+}
+
+.client-logo {
+  width: clamp(118px, 11vw, 150px);
+}
+
+.brand-divider {
+  width: 1px;
+  height: 26px;
+  background: var(--oresi-gray-light);
+  flex: none;
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--oresi-blue);
+}
+
+.app-title {
+  min-width: 0;
+}
+
+.brand-tagline {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--oresi-gray);
+  white-space: nowrap;
+}
+
+@media (min-width: 761px) {
+  .topbar-inner {
+    padding-top: 14px;
+  }
+
+  .top-actions {
+    /* modry pas pres celou sirku a pod nim cervena linka 2 px */
+    box-shadow: 0 0 0 100vmax var(--oresi-blue), 0 2px 0 100vmax var(--oresi-red);
+    clip-path: inset(0 -100vmax -2px);
+    margin-bottom: 2px;
+  }
+}
+
+@media (max-width: 760px) {
+  .brand-lockup {
+    display: flex;
+    gap: 10px;
+  }
+
+  .client-logo {
+    width: 112px;
+  }
+
+  .brand-divider {
+    height: 22px;
+  }
+
+  .topbar h1 {
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    white-space: nowrap;
+  }
+
+  .brand-tagline {
+    display: none;
+  }
+}
+
+/* Tlacitka: hranata, hlavni cervene jako v Academy */
+.primary-btn,
+.secondary-btn,
+.status-btn,
+.table-icon-btn {
+  border-radius: var(--radius);
+}
+
+.primary-btn {
+  background: var(--oresi-red);
+  border-color: var(--oresi-red);
+  color: #ffffff;
+}
+
+.primary-btn:hover {
+  background: var(--oresi-red-dark);
+  border-color: var(--oresi-red-dark);
+}
+
+.secondary-btn {
+  border-width: 1px;
+  border-color: var(--oresi-blue);
+}
+
+.status-btn {
+  border-width: 1px;
+}
+
+.status-btn.danger {
+  border-color: var(--oresi-red);
+  color: var(--oresi-red);
+  background: #ffffff;
+}
+
+/* Pole a karty: hranate, bez stinu */
+input,
+select,
+textarea {
+  border-radius: var(--radius);
+  border-color: var(--oresi-gray-light);
+}
+
+label > span:first-child,
+.field-caption {
+  color: var(--oresi-blue);
+  font-weight: 500;
+}
+
+.section,
+.order-list-item,
+.approval-card,
+.tabbar,
+.transport-limit,
+.inline-message,
+.login-error {
+  border-radius: var(--radius);
+}
+
+.section {
+  box-shadow: none;
+}
+
+/* Prihlaseni jako Academy: nadpisy nad kartou, karta s formularem, napoveda pod ni */
+.login-overlay {
+  background: var(--bg);
+  padding-top: clamp(24px, 6vh, 56px);
+}
+
+.login-wrap {
+  width: min(100%, 420px);
+  display: grid;
+  gap: 12px;
+}
+
+.login-kicker {
+  margin: 0;
+  color: var(--oresi-red);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.login-title {
+  margin: 0;
+  color: var(--oresi-blue);
+  font-size: clamp(24px, 3vw, 30px);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.login-lead {
+  margin: 0 0 6px;
+  color: var(--ink);
+}
+
+.login-panel {
+  width: 100%;
+  padding: 20px;
+  gap: 14px;
+  border: 1px solid #E3E3E3;
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+.login-field-hint {
+  color: var(--oresi-gray);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.login-submit {
+  min-width: 140px;
+}
+
+.login-hint {
+  margin: 0;
+  color: var(--oresi-gray);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (max-width: 760px) {
+  :root {
+    --topbar-height: 56px;
+  }
+
+  .topbar,
+  .topbar-inner {
+    min-height: var(--topbar-height);
+  }
+
+  .topbar-inner {
+    align-items: center;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+}
+
+/* --- Mobil: spodni navigace v jedne rade, obsah se pod ni neschova --- */
+@media (max-width: 760px) {
+  .app-shell {
+    padding-bottom: calc(var(--bottom-nav-h, 72px) + 16px);
+  }
+
+  .login-mode .app-shell {
+    padding-bottom: 0;
+  }
+
+  .top-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(60px, 1fr);
+    grid-template-columns: none;
+    gap: 2px;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .top-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .top-actions > button {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 54px;
+    padding: 6px 2px;
+    font-size: 11.5px;
+    line-height: 1.1;
+  }
+
+  .top-actions > button span:first-child {
+    font-size: 17px;
+    line-height: 1;
+  }
+
+  .top-actions > button span:last-child {
+    max-width: 100%;
+  }
+
+  .nav-badge {
+    top: 2px;
+    right: 50%;
+    transform: translateX(22px);
+  }
+
+  .help-fab {
+    bottom: calc(var(--bottom-nav-h, 72px) + 12px);
+    right: 12px;
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
+  }
+}
+
+/* Tlacitko "Dalsi" jen na mobilu */
+.nav-more-btn {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .top-actions {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(var(--nav-cols, 5), minmax(0, 1fr));
+    grid-auto-columns: auto;
+    overflow-x: visible;
+  }
+
+  .top-actions > #ordersModeBtn { order: 1; }
+  .top-actions > #requestsModeBtn { order: 2; }
+  .top-actions > #approvalsModeBtn { order: 3; }
+  .top-actions > #profileModeBtn { order: 4; }
+  .top-actions > .nav-more-btn { order: 5; display: inline-flex; }
+  .top-actions > #adminModeBtn,
+  .top-actions > #samplesModeBtn,
+  .top-actions > #logoutBtn { order: 6; }
+
+  /* vedlejsi polozky jsou skryte, dokud se neotevre "Dalsi" (pak vytvori druhou radu) */
+  body:not(.nav-more-open) .top-actions > #adminModeBtn,
+  body:not(.nav-more-open) .top-actions > #samplesModeBtn,
+  body:not(.nav-more-open) .top-actions > #logoutBtn {
+    display: none;
+  }
+
+  .nav-more-open .nav-more-btn {
+    background: var(--accent-soft);
+    color: var(--oresi-blue);
+  }
+
+  .top-actions > button {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 374px) {
+  .top-actions > button {
+    font-size: 11px;
+    padding-left: 0;
+    padding-right: 0;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* Hledani a filtr stavu patri jen k seznamu prikazu; jinde zabiraly misto a nic nedelaly. */
+body[data-app-mode]:not([data-app-mode="orders"]) .sidebar .filters {
+  display: none;
+}
+
+/* iOS Safari: pole s datem/casem maji vlastni minimalni sirku a vystredeny text,
+   takze pretekaly pres okraj karty. Jen pro iOS (ostatni prohlizece se nemeni). */
+@supports (-webkit-touch-callout: none) {
+  input[type="date"],
+  input[type="datetime-local"],
+  input[type="time"],
+  input[type="month"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    text-align: left;
+    background-color: #ffffff;
+  }
+
+  input[type="date"]::-webkit-date-and-time-value,
+  input[type="datetime-local"]::-webkit-date-and-time-value,
+  input[type="time"]::-webkit-date-and-time-value {
+    text-align: left;
+    margin: 0;
+  }
+}

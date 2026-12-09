@@ -185,7 +185,52 @@ const els = {
 
 init();
 
+// Na mobilu je navigace pevne dole: rezerva pod obsahem a poloha tlacitka napovedy
+// se ridi jeji skutecnou vyskou (meni se podle poctu polozek a role uzivatele).
+function setupMobileMoreMenu() {
+  const nav = document.querySelector(".top-actions");
+  if (!nav || document.getElementById("moreNavBtn")) return;
+  const more = document.createElement("button");
+  more.id = "moreNavBtn";
+  more.type = "button";
+  more.className = "icon-text-btn nav-more-btn";
+  more.setAttribute("aria-expanded", "false");
+  more.innerHTML = `<span aria-hidden="true">⋯</span><span>Další</span>`;
+  nav.append(more);
+  const setOpen = (open) => {
+    document.body.classList.toggle("nav-more-open", open);
+    more.setAttribute("aria-expanded", String(open));
+  };
+  more.addEventListener("click", () => setOpen(!document.body.classList.contains("nav-more-open")));
+  nav.addEventListener("click", (event) => {
+    const item = event.target.closest("button, a");
+    if (item && item !== more) setOpen(false);
+  });
+}
+
+function watchBottomNavHeight() {
+  const nav = document.querySelector(".top-actions");
+  if (!nav) return;
+  const update = () => {
+    // nejdriv pocet sloupcu (meni vysku listy), teprve potom zmerit vysku
+    const primary = ["ordersModeBtn", "requestsModeBtn", "approvalsModeBtn", "profileModeBtn", "moreNavBtn"]
+      .map((id) => document.getElementById(id))
+      .filter((button) => button && !button.hidden).length;
+    document.documentElement.style.setProperty("--nav-cols", String(Math.max(primary, 1)));
+    const style = getComputedStyle(nav);
+    const fixed = style.position === "fixed" && style.display !== "none";
+    const height = fixed ? Math.ceil(nav.getBoundingClientRect().height) : 0;
+    document.documentElement.style.setProperty("--bottom-nav-h", `${height}px`);
+  };
+  new MutationObserver(update).observe(nav, { subtree: true, attributes: true, attributeFilter: ["hidden"], childList: true });
+  update();
+  if ("ResizeObserver" in window) new ResizeObserver(update).observe(nav);
+  window.addEventListener("resize", update);
+}
+
 async function init() {
+  setupMobileMoreMenu();
+  watchBottomNavHeight();
   if (API_ENABLED) {
     const authenticated = await restoreSession();
     if (!authenticated) {
@@ -835,24 +880,26 @@ function showLogin(error = "", message = "") {
   overlay.id = "loginOverlay";
   overlay.className = "login-overlay";
   overlay.innerHTML = `
-    <form class="login-panel" autocomplete="on">
-      <div>
-        <p class="eyebrow">Cestovní příkazy</p>
-        <h2>Přihlášení</h2>
-      </div>
-      <label>
-        <span>Uživatelské jméno do Heliosu</span>
-        <input name="login" type="text" autocomplete="username" value="${escapeHtml(localStorage.getItem(LAST_LOGIN_KEY) || "")}" required />
-      </label>
-      <label>
-        <span>Heslo do Heliosu</span>
-        <input name="password" type="password" autocomplete="current-password" required />
-      </label>
-      <p class="note">Přihlas se stejným jménem a heslem jako do Heliosu. Heslo se mění v Heliosu.</p>
-      <p class="inline-message" ${message ? "" : "hidden"}>${escapeHtml(message)}</p>
-      <p class="login-error" ${error ? "" : "hidden"}>${escapeHtml(error)}</p>
-      <button class="primary-btn" type="submit">Přihlásit</button>
-    </form>
+    <div class="login-wrap">
+      <p class="login-kicker">Vítej v cestovních příkazech</p>
+      <h2 class="login-title" id="loginTitle">Přihlášení do cestovních příkazů</h2>
+      <p class="login-lead">Žádosti o cestu, cestovní příkazy a jejich schválení na jednom místě.</p>
+      <form class="login-panel" autocomplete="on" aria-labelledby="loginTitle">
+        <label>
+          <span>Uživatelské jméno do Heliosu</span>
+          <input name="login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(localStorage.getItem(LAST_LOGIN_KEY) || "")}" required aria-describedby="loginNameHint" />
+          <small id="loginNameHint" class="login-field-hint">Obvykle jméno.příjmení bez diakritiky, např. jan.novak.</small>
+        </label>
+        <label>
+          <span>Heslo do Heliosu</span>
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <p class="inline-message" role="status" ${message ? "" : "hidden"}>${escapeHtml(message)}</p>
+        <p class="login-error" role="alert" ${error ? "" : "hidden"}>${escapeHtml(error)}</p>
+        <div><button class="primary-btn login-submit" type="submit">Přihlásit se</button></div>
+      </form>
+      <p class="login-hint">Přihlas se stejným jménem a heslem jako do Heliosu, heslo se mění tam. Nevíš si rady? IT Oresi: it@oresi.cz, tel. 323 666 272.</p>
+    </div>
   `;
   document.body.append(overlay);
   overlay.querySelector("form").addEventListener("submit", handleLogin);
@@ -1123,13 +1170,16 @@ function render() {
 function updateModeButtons() {
   enforceAppModeAccess();
   document.body.dataset.appMode = appMode;
-  [els.ordersMode, els.requestsMode, els.approvalsMode, els.profileMode, els.adminMode, els.samplesMode].forEach((button) => button?.classList.remove("active"));
-  if (appMode === "orders") els.ordersMode?.classList.add("active");
-  if (appMode === "requests") els.requestsMode?.classList.add("active");
-  if (appMode === "approvals") els.approvalsMode?.classList.add("active");
-  if (appMode === "profile") els.profileMode?.classList.add("active");
-  if (appMode === "admin") els.adminMode?.classList.add("active");
-  if (appMode === "samples") els.samplesMode?.classList.add("active");
+  [els.ordersMode, els.requestsMode, els.approvalsMode, els.profileMode, els.adminMode, els.samplesMode].forEach((button) => {
+    button?.classList.remove("active");
+    button?.removeAttribute("aria-current");
+  });
+  if (appMode === "orders") { els.ordersMode?.classList.add("active"); els.ordersMode?.setAttribute("aria-current", "page"); }
+  if (appMode === "requests") { els.requestsMode?.classList.add("active"); els.requestsMode?.setAttribute("aria-current", "page"); }
+  if (appMode === "approvals") { els.approvalsMode?.classList.add("active"); els.approvalsMode?.setAttribute("aria-current", "page"); }
+  if (appMode === "profile") { els.profileMode?.classList.add("active"); els.profileMode?.setAttribute("aria-current", "page"); }
+  if (appMode === "admin") { els.adminMode?.classList.add("active"); els.adminMode?.setAttribute("aria-current", "page"); }
+  if (appMode === "samples") { els.samplesMode?.classList.add("active"); els.samplesMode?.setAttribute("aria-current", "page"); }
 }
 
 function ensureRequestsModeButton() {
