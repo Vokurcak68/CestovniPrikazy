@@ -438,11 +438,44 @@ def email_greeting(contact: dict | None = None, name: str = "") -> str:
     return f"Dobrý den, {salutation}," if salutation else "Dobrý den,"
 
 
+def is_shared_email(email: str) -> bool:
+    """Adresu pouziva vic aktivnich uzivatelu (napr. spolecny e-mail prodejny)."""
+    try:
+        result = run_psql_json(
+            """
+            SELECT jsonb_build_object('shared', count(*) > 1)::text
+            FROM travel.app_user
+            WHERE email = :'email'::citext AND is_active;
+            """,
+            {"email": email},
+        ) or {}
+    except DatabaseError:
+        return True  # radsi bez podrobnosti nez s cizimi udaji
+    return bool(result.get("shared"))
+
+
+def shared_email_body(body: str) -> str:
+    """Obecna zprava pro sdilenou adresu: jen osloveni adresata, bez castek, ucelu a duvodu."""
+    first_line = body.split("\n", 1)[0].strip()
+    greeting = first_line if first_line.startswith("Dobrý den") else "Dobrý den,"
+    link = (APP_BASE_URL or "").strip().rstrip("/")
+    return (
+        f"{greeting}\n\n"
+        "v aplikaci Cestovní příkazy na vás čeká nová zpráva nebo úkol.\n"
+        f"Podrobnosti najdete po přihlášení{': ' + link + '/' if link else ' do aplikace.'}\n\n"
+        "Tento e-mail přišel na adresu, kterou sdílí více kolegů, proto neobsahuje podrobnosti.\n"
+    )
+
+
 def send_app_email(to_email: str, subject: str, body: str) -> tuple[bool, str]:
     if not to_email:
         return False, "missing_recipient"
     if not SMTP_HOST:
         return False, "smtp_not_configured"
+    if is_shared_email(to_email):
+        # Sdilena adresa prodejny: ostatni kolegove nesmi videt castky, cile ani duvody zamitnuti.
+        subject = "Cestovní příkazy: nová zpráva"
+        body = shared_email_body(body)
     try:
         msg = EmailMessage()
         msg["Subject"] = subject

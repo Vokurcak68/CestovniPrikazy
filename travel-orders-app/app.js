@@ -1636,7 +1636,9 @@ function adminUserSection(user) {
         ${adminField("Login", "login_name", user.login_name)}
         ${adminField("E-mail", "email", user.email || "", "email")}
         ${adminField("Jméno", "display_name", user.display_name)}
-        ${adminField(user.id ? "Nové heslo" : "Heslo", "password", "", "password")}
+        ${user.helios_user_id
+          ? `<div class="transport-limit-readonly"><span>Přihlášení</span><strong>Heslem do Heliosu (LoginId ${escapeHtml(user.helios_user_id)})</strong></div>`
+          : adminField(user.id ? "Nové heslo" : "Heslo", "password", "", "password")}
         <label class="checkbox-line">
           <input data-admin-field="is_active" type="checkbox" ${user.is_active ? "checked" : ""} />
           <span>Aktivní účet</span>
