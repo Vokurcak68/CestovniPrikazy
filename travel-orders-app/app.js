@@ -87,7 +87,7 @@ const DEFAULT_RATES = {
 const TABS = [
   { id: "trip", label: "Cesta" },
   { id: "employee", label: "Zaměstnanec" },
-  { id: "settlement", label: "Vyúčtování" },
+  { id: "settlement", label: "Jízdy a výdaje" },
   { id: "vehicle", label: "Vozidlo" },
   { id: "documents", label: "Doklady" },
   { id: "summary", label: "Souhrn" },
@@ -211,6 +211,15 @@ function setupMobileMoreMenu() {
     const item = event.target.closest("button, a");
     if (item && item !== more) setOpen(false);
   });
+  document.addEventListener("click", (event) => {
+    if (document.body.classList.contains("nav-more-open") && !nav.contains(event.target)) setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && document.body.classList.contains("nav-more-open")) {
+      setOpen(false);
+      more.focus();
+    }
+  });
 }
 
 function watchBottomNavHeight() {
@@ -247,9 +256,20 @@ async function init() {
   try {
     await startApp();
     resetViewportScroll();
+    await openApprovalsIfWaiting();
   } catch (error) {
     handleStartupFailure(error);
   }
+}
+
+// Kdo schvaluje a nema vlastni prikazy, zacne tam, kde na nej neco ceka.
+async function openApprovalsIfWaiting() {
+  if (!API_ENABLED || !currentUser || appMode !== "orders") return;
+  if (!(can("approver") || can("accountant"))) return;
+  if (visibleOrders().length) return;
+  await refreshNotificationBadge();
+  const waiting = Number(approvalState.summary?.pending_count || 0) + (approvalState.requests || []).length;
+  if (waiting > 0) await setMode("approvals");
 }
 
 async function startApp() {
@@ -440,7 +460,7 @@ async function decideApproval_legacy1(action, approvalId) {
     const isReturn = action === "returned";
     const answer = await appPrompt(isReturn ? "Důvod vrácení (uvidí ho žadatel)" : "Důvod zamítnutí (uvidí ho žadatel)", {
       title: isReturn ? "Vrátit příkaz k doplnění" : "Zamítnout cestovní příkaz",
-      confirmText: isReturn ? "Vrátit k doplnění" : "Zamítnout",
+      confirmText: isReturn ? "Odeslat zpět žadateli" : "Potvrdit zamítnutí",
       danger: !isReturn,
       multiline: true,
       required: true,
@@ -632,6 +652,20 @@ function claimLegacyOrdersForCurrentUser() {
 }
 
 // ===== Jednotne stavy obrazovek: nacitani, prazdno, chyba, informace =====
+// Dokud server neprideli cislo, nepredstirat cislo, ktere se pak zmeni.
+function displayOrderNumber(order) {
+  if (!order) return "";
+  if (API_ENABLED && !order.serverId && order.status === "draft") return "Nový příkaz";
+  return order.number || "Nový příkaz";
+}
+
+function czechCount(n, one, few, many) {
+  const value = Math.abs(Number(n) || 0);
+  if (value === 1) return one;
+  if (value >= 2 && value <= 4) return few;
+  return many;
+}
+
 function stateBlock({ kind = "empty", title = "", text = "", actions = "", compact = false } = {}) {
   const role = kind === "error" ? "alert" : "status";
   const skeleton = kind === "loading"
@@ -668,8 +702,16 @@ function showLoadingState(mode) {
 }
 
 async function createOrderFromPickedRequest() {
-  const item = await pickApprovedRequestForNewOrder();
+  if (orderCreationInFlight) return;
+  orderCreationInFlight = true;
+  let item = null;
+  try {
+    item = await pickApprovedRequestForNewOrder();
+  } finally {
+    window.setTimeout(() => { orderCreationInFlight = false; }, 1500);
+  }
   if (!item) return;
+  if (state.orders.some((order) => order.travelRequestId === item.id)) return;
   const order = createOrderFromRequest(item);
   state.orders.unshift(order);
   state.selectedId = order.id;
@@ -1092,6 +1134,7 @@ async function handleLogin(event) {
     defaultsLoaded = false;
     await startApp();
     document.getElementById("loginOverlay")?.remove();
+    await openApprovalsIfWaiting();
     document.body.classList.remove("login-mode");
     resetViewportScroll();
   } catch (error) {
@@ -1164,7 +1207,7 @@ async function handleRegister(event) {
 
 function registerErrorMessage(code) {
   if (code === "invalid_email") return "Zadej platný e-mail.";
-  if (code === "weak_password") return "Heslo musí mít alespo ? 8 znaků.";
+  if (code === "weak_password") return "Heslo musí mít alespoň 8 znaků.";
   if (code === "missing_display_name") return "Zadej jméno.";
   if (code === "account_exists" || code === "email_exists") return "Účet s tímto e-mailem už v databázi cestovních příkazů existuje.";
   return "Registrace se nepodařila.";
@@ -1324,6 +1367,17 @@ function getSelectedRequest() {
 }
 
 
+// Hodnota pro pole datum+cas: "YYYY-MM-DDTHH:mm" v mistnim case (server vraci cas s pasmem).
+function requestDateTimeValue(value) {
+  const v = String(value || "").trim();
+  if (!v) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return `${v}T08:00`;
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return v.slice(0, 16);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function requestDateValue(value) {
   const v = String(value || "").trim()
   return v ? v.slice(0, 10) : ""
@@ -1331,8 +1385,8 @@ function requestDateValue(value) {
 
 const REQUEST_REQUIRED_FIELDS = [
   ["destination", "cíl cesty"],
-  ["startAt", "datum odjezdu"],
-  ["endAt", "datum příjezdu"],
+  ["startAt", "datum a čas odjezdu"],
+  ["endAt", "datum a čas příjezdu"],
   ["approverUserId", "schvalovatele"],
   ["purpose", "důvod cesty"],
 ];
@@ -1398,7 +1452,19 @@ function collectRequestFromForm() {
   return next;
 }
 
+let requestSaveInFlight = false;
+
 async function saveRequestFromForm() {
+  if (requestSaveInFlight) return false;
+  requestSaveInFlight = true;
+  try {
+    return await saveRequestFromFormInner();
+  } finally {
+    requestSaveInFlight = false;
+  }
+}
+
+async function saveRequestFromFormInner() {
   const requestItem = collectRequestFromForm();
   const missing = missingRequestFields(requestItem);
   if (missing.length) {
@@ -1504,12 +1570,27 @@ function createOrderFromRequest(requestItem) {
   return order;
 }
 
+let orderCreationInFlight = false;
+
 async function createOrderFromApprovedRequest() {
   const selectedRequest = getSelectedRequest();
   if (!selectedRequest || selectedRequest.status !== "approved") {
     appAlert("Vybraná žádost není schválená.");
     return;
   }
+  // K jedne zadosti jen jeden prikaz (i pri dvojitem klepnuti)
+  const existing = state.orders.find((item) => item.travelRequestId === selectedRequest.id);
+  if (existing || orderCreationInFlight) {
+    if (existing) {
+      state.selectedId = existing.id;
+      appMode = "orders";
+      render();
+      resetViewportScroll();
+    }
+    return;
+  }
+  orderCreationInFlight = true;
+  window.setTimeout(() => { orderCreationInFlight = false; }, 1500);
 
   // Create order from the approved request
   const order = createOrderFromRequest(selectedRequest);
@@ -1522,6 +1603,20 @@ async function createOrderFromApprovedRequest() {
   appMode = "orders";
   render();
   resetViewportScroll();
+}
+
+function requestStatusInfo(request) {
+  const status = request?.status || "";
+  if (status === "submitted") {
+    return stateBlock({ kind: "empty", title: "Odesláno ke schválení", text: `Žádost čeká na schválení${request.approverName ? ` (${request.approverName})` : ""}. Až ji schválí, dostaneš e-mail a z žádosti založíš cestovní příkaz.`, compact: true });
+  }
+  if (status === "approved") {
+    return stateBlock({ kind: "success", title: "Žádost je schválená", text: "Teď k ní založ cestovní příkaz a po cestě do něj zapiš jízdy.", compact: true });
+  }
+  if (status === "rejected") {
+    return stateBlock({ kind: "error", title: "Žádost byla zamítnuta", text: request.rejectionReason ? `Důvod: ${request.rejectionReason}` : "Důvod najdeš v e-mailu od schvalovatele.", compact: true });
+  }
+  return "";
 }
 
 function renderRequests() {
@@ -1538,6 +1633,8 @@ function renderRequests() {
 
   // Check if travel order already exists for this request
   const hasExistingOrder = selected.id && state && state.orders && state.orders.some(order => order.travelRequestId === selected.id);
+  const requestEditable = !selected.status || selected.status === "draft";
+  const lock = requestEditable ? "" : "disabled";
 
   els.empty.hidden = true;
   els.form.hidden = false;
@@ -1548,7 +1645,7 @@ function renderRequests() {
         <button type="button" class="order-list-item ${r.id === requestState.selectedId ? "active" : ""}" data-request-id="${escapeHtml(r.id)}">
           <span class="order-list-title"><span>${escapeHtml(r.requestNo || "Žádost")}</span>${statusPill(r.status || "draft")}</span>
           <span class="order-list-meta">${escapeHtml(r.destination || "")}</span>
-          <span class="order-list-meta">${escapeHtml(requestDateValue(r.startAt || ""))} - ${escapeHtml(requestDateValue(r.endAt || ""))}</span>
+          <span class="order-list-meta">${escapeHtml(formatDateTime(r.startAt || ""))} – ${escapeHtml(formatDateTime(r.endAt || ""))}</span>
         </button>
       `).join("") || (requestState.loadError
         ? stateBlock({ kind: "error", title: "Žádosti se nepodařilo načíst.", actions: retryButton(), compact: true })
@@ -1563,31 +1660,32 @@ function renderRequests() {
         <div class="header-actions">
           ${selected.status === "approved" && !hasExistingOrder ? `<button type="button" class="primary-btn" data-request-action="create-order">+ Založit cestovní příkaz</button>` : ""}
           ${hasExistingOrder ? `<p class="note">Cestovní příkaz již existuje</p>` : ""}
-          ${selected.status === "draft" || !selected.status ? `<button type="button" class="primary-btn" data-request-action="save">Uložit žádost</button>` : ""}
-          ${selected.id && selected.status !== "approved" ? `<button type="button" class="status-btn submitted" data-request-action="submit">Odeslat ke schválení</button>` : ""}
+          ${requestEditable ? `<button type="button" class="primary-btn" data-request-action="submit">Odeslat ke schválení</button>` : ""}
+          ${requestEditable ? `<button type="button" class="secondary-btn" data-request-action="save">Uložit rozepsané</button>` : ""}
         </div>
       </div>
+      ${requestStatusInfo(selected)}
       ${requestState.message ? `<p class="inline-message ${requestState.messageKind === "error" ? "is-error" : ""}" ${requestState.messageKind === "error" ? 'role="alert"' : ""}>${requestState.messageKind === "error" ? '<span class="inline-message-icon" aria-hidden="true">!</span>' : ""}${escapeHtml(requestState.message)}</p>` : ""}
       <section class="section"><div class="section-body form-grid">
         <input type="hidden" data-request-path="id" value="${escapeHtml(selected.id || "")}" />
-        <label><span>Cíl cesty</span><input data-request-path="destination" type="text" value="${escapeHtml(selected.destination || "")}" /></label>
-        <label><span>Odjezd</span><input data-request-path="startAt" type="date" value="${escapeHtml(requestDateValue(selected.startAt || ""))}" /></label>
-        <label><span>Příjezd</span><input data-request-path="endAt" type="date" value="${escapeHtml(requestDateValue(selected.endAt || ""))}" /></label>
+        <label><span>Cíl cesty</span><input data-request-path="destination" type="text" ${lock} value="${escapeHtml(selected.destination || "")}" /></label>
+        <label><span>Odjezd (datum a čas)</span><input data-request-path="startAt" type="datetime-local" ${lock} value="${escapeHtml(requestDateTimeValue(selected.startAt || ""))}" /></label>
+        <label><span>Příjezd (datum a čas)</span><input data-request-path="endAt" type="datetime-local" ${lock} value="${escapeHtml(requestDateTimeValue(selected.endAt || ""))}" /></label>
         <label>
           <span>Doprava</span>
-          <select data-request-path="transport">
+          <select data-request-path="transport" ${lock}>
             <option value="">Vyber druh dopravy</option>
             ${Object.entries(TRANSPORT_OPTIONS).map(([key, label]) => `<option value="${escapeHtml(key)}" ${key === (selected.transport || "") ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
           </select>
         </label>
         <label>
           <span>Schvalovatel</span>
-          <select data-request-path="approverUserId">
+          <select data-request-path="approverUserId" ${lock}>
             <option value="">Vyber schvalovatele</option>
             ${approvers.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === selectedApproverId ? "selected" : ""}>${escapeHtml(a.name || a.email || a.id)}</option>`).join("")}
           </select>
         </label>
-        <label class="wide"><span>Důvod cesty</span><textarea data-request-path="purpose">${escapeHtml(selected.purpose || "")}</textarea></label>
+        <label class="wide"><span>Důvod cesty</span><textarea data-request-path="purpose" ${lock}>${escapeHtml(selected.purpose || "")}</textarea></label>
         ${hasTransportLimit(selected.maxTransportAmount) ? `
           <div class="wide transport-limit-readonly">
             <span>Maximální dopravné schválené schvalovatelem</span>
@@ -1596,6 +1694,7 @@ function renderRequests() {
       </div></section>
     </div>
   `;
+  initDateTimePickers();
   markInvalidRequestFields();
 }
 
@@ -2745,7 +2844,7 @@ async function loadApprovalData() {
       !approvalState.loadError && (!dashboardResponse.ok || !notificationsResponse.ok || !requestsResponse.ok)
         ? "Část schvalovacích dat se nepodařilo načíst. Zkus Obnovit."
         : "";
-    updateApprovalBadge(approvalState.summary.pending_count);
+    updateApprovalBadge(Number(approvalState.summary.pending_count || 0) + (approvalState.requests || []).length);
   } catch {
     approvalState.summary = { pending_count: 0, overdue_count: 0, pending_gross_amount: 0 };
     approvalState.orders = [];
@@ -2781,11 +2880,18 @@ async function refreshNotificationBadge() {
   }
 
   try {
-    const response = await apiFetch("/api/approver/dashboard");
+    const [response, requestsResponse] = await Promise.all([
+      apiFetch("/api/approver/dashboard"),
+      apiFetch("/api/travel-requests/pending"),
+    ]);
     if (!response.ok) return;
     const dashboard = await response.json();
     approvalState.summary = dashboard.summary || approvalState.summary;
-    updateApprovalBadge(approvalState.summary.pending_count);
+    if (requestsResponse.ok) {
+      const pendingRequests = await requestsResponse.json().catch(() => null);
+      if (Array.isArray(pendingRequests)) approvalState.requests = pendingRequests;
+    }
+    updateApprovalBadge(Number(approvalState.summary.pending_count || 0) + (approvalState.requests || []).length);
   } catch {
     // Badge refresh is opportunistic.
   }
@@ -2828,6 +2934,8 @@ async function refreshOwnedOrderStatuses() {
   if (!API_ENABLED || !currentUser) return false;
 
   try {
+    // Znacka pred dotazem: zmeny provedene behem cekani na odpoved se starsimi daty neprepisuji.
+    const editMarkerAtStart = draftEditCounter;
     // Load full draft orders from server
     const draftsResponse = await apiFetch("/api/travel-orders/my/drafts");
     const draftsPayload = draftsResponse.ok ? await draftsResponse.json().catch(() => ({})) : {};
@@ -2881,12 +2989,20 @@ async function refreshOwnedOrderStatuses() {
           routeLines: serverDraft.routeLines || [],
           attachments: serverDraft.attachments || [],
           history: serverDraft.history || [],
+          _serverUpdatedAt: serverDraft.updatedAt || "",
         };
         stampOrderOwner(order);
         state.orders.unshift(order);
         changed = true;
       } else if (hasUnsavedDraft(order)) {
         // Lokalni zmeny jeste nejsou na serveru: serverova (starsi) verze je neprepise.
+        return;
+      } else if ((order._lastEditMarker || 0) > editMarkerAtStart || draftInFlight.has(order.id)) {
+        // Uzivatel menil koncept behem dotazu: odpoved je starsi nez aktualni stav.
+        return;
+      } else if (order._serverUpdatedAt && serverDraft.updatedAt
+        && new Date(serverDraft.updatedAt).getTime() < new Date(order._serverUpdatedAt).getTime()) {
+        // Odpoved nese starsi verzi, nez kterou uz zname (napr. z vlastniho ulozeni).
         return;
       } else {
         // Update existing draft with server data
@@ -2902,6 +3018,7 @@ async function refreshOwnedOrderStatuses() {
           routeLines: serverDraft.routeLines || order.routeLines,
           attachments: mergedAttachments,
           updatedAt: serverDraft.updatedAt || order.updatedAt,
+          _serverUpdatedAt: serverDraft.updatedAt || order._serverUpdatedAt || "",
         });
         changed = true;
       }
@@ -2986,11 +3103,21 @@ function draftBackupCopy(order) {
 function backupDraftLocally(order) {
   try {
     const map = readDraftBackups();
-    map[order.id] = { savedAt: new Date().toISOString(), order: draftBackupCopy(order) };
+    map[order.id] = { savedAt: new Date().toISOString(), base: order._serverUpdatedAt || "", order: draftBackupCopy(order) };
     writeDraftBackups(map);
   } catch {
     // zaloha je jen pojistka
   }
+}
+
+function updateDraftBackupBase(order) {
+  // Zaloha novejsi zmeny vznikla nad verzi pred prave dokoncenym ulozenim;
+  // ta novejsi zmena uz ulozeni obsahuje, takze jeji zakladem je nova verze na serveru.
+  const map = readDraftBackups();
+  const entry = map[order.id];
+  if (!entry || !order._serverUpdatedAt) return;
+  entry.base = order._serverUpdatedAt;
+  writeDraftBackups(map);
 }
 
 function clearDraftBackup(order, notNewerThan = "") {
@@ -3040,9 +3167,12 @@ function setDraftStatus(order, nextState, extra = {}) {
   updateDraftStatusUi(order);
 }
 
+let draftEditCounter = 0;
+
 function queueDraftSync(order, immediate = false) {
   if (!API_ENABLED || !currentUser || !order) return;
   if (order.status !== "draft" || !ownsOrder(order)) return;
+  order._lastEditMarker = ++draftEditCounter;
   backupDraftLocally(order);
   setDraftStatus(order, "pending");
   if (draftSyncTimers.has(order.id)) {
@@ -3076,12 +3206,14 @@ async function runDraftSync(order) {
   const ok = await syncDraftToServer(order);
   draftInFlight.delete(order.id);
   if (draftRerun.delete(order.id)) {
+    if (ok) updateDraftBackupBase(order);
     runDraftSync(order);
     return;
   }
   if (ok) {
     setDraftStatus(order, "saved", { at: new Date(), attempts: 0 });
     clearDraftBackup(order, startedAt);
+    updateDraftBackupBase(order);
     return;
   }
   if (order.status !== "draft") {
@@ -3116,6 +3248,7 @@ function restoreDraftBackups() {
   if (!API_ENABLED || !currentUser) return;
   const map = readDraftBackups();
   const toSync = [];
+  const conflicts = [];
   Object.entries(map).forEach(([id, entry]) => {
     const backup = entry?.order;
     if (!backup) {
@@ -3125,9 +3258,17 @@ function restoreDraftBackups() {
     const existing = state.orders.find((item) => item.id === id)
       || (backup.serverId ? state.orders.find((item) => item.serverId === backup.serverId) : null);
     if (existing) {
-      const newer = new Date(entry.savedAt) > new Date(existing.updatedAt || 0);
-      if (existing.status !== "draft" || !newer) {
+      // Rozhoduje, zda se serverova verze od zalohy zmenila (verze, ne hodiny zarizeni):
+      // zaloha vznikla nad verzi entry.base; kdyz server ma stale tutez (nebo nasi vlastni ulozenou), obnovit.
+      const serverUnchanged = !entry.base || entry.base === (existing._serverUpdatedAt || "")
+        || (entry.base !== "own-save" && new Date(entry.base).getTime() === new Date(existing._serverUpdatedAt || 0).getTime());
+      if (existing.status !== "draft") {
         delete map[id];
+        return;
+      }
+      if (!serverUnchanged) {
+        delete map[id];
+        conflicts.push(existing.number || "koncept");
         return;
       }
       Object.assign(existing, {
@@ -3150,6 +3291,9 @@ function restoreDraftBackups() {
   });
   writeDraftBackups(map);
   toSync.forEach((order) => queueDraftSync(order, true));
+  if (conflicts.length) {
+    showToast(`Koncept ${conflicts.join(", ")} byl mezitím změněn v jiném zařízení. Ponechala jsem novější verzi ze serveru, neuložené změny z tohoto zařízení nebyly použity.`, "warning", 10000);
+  }
   if (toSync.length) {
     showToast(toSync.length === 1
       ? "Obnovila jsem neuložený koncept z tohoto zařízení a ukládám ho na server."
@@ -3176,6 +3320,8 @@ async function syncDraftToServer(order) {
     const saved = payload.saved || {};
     if (saved.travel_order_id && order.serverId !== saved.travel_order_id) order.serverId = saved.travel_order_id;
     if (saved.order_no && order.number !== saved.order_no) order.number = saved.order_no;
+    // skutecna verze na serveru: podle ni se po znovunacteni pozna zmena z jineho zarizeni
+    order._serverUpdatedAt = saved.updated_at || "";
     return true;
   } catch {
     return false;
@@ -3467,15 +3613,15 @@ function renderApprovals() {
           : ""}
       <section class="order-overview">
         <div class="overview-main">
-          <span class="overview-label">Fronta schvalovatele</span>
-          <strong>${Number(summary.pending_count || 0)} čeká</strong>
-          <span>${Number(summary.overdue_count || 0)} po termínu</span>
+          <span class="overview-label">Čeká na tvé rozhodnutí</span>
+          <strong>${requests.length + orders.length} ${czechCount(requests.length + orders.length, "položka", "položky", "položek")}</strong>
+          <span>${requests.length} ${czechCount(requests.length, "žádost o cestu", "žádosti o cestu", "žádostí o cestu")} · ${orders.length} ${czechCount(orders.length, "cestovní příkaz", "cestovní příkazy", "cestovních příkazů")}</span>
         </div>
         <div class="overview-stats">
-          ${compactStat("Čeká", "approvalPending", String(summary.pending_count || 0))}
+          ${compactStat("Žádosti o cestu", "approvalRequests", String(requests.length))}
+          ${compactStat("Cestovní příkazy", "approvalPending", String(orders.length))}
           ${compactStat("Po termínu", "approvalOverdue", String(summary.overdue_count || 0))}
-          ${compactStat("Objem", "approvalAmount", formatCurrency(summary.pending_gross_amount || 0))}
-          ${compactStat("Notifikace", "approvalUnread", String(approvalState.notifications?.badge?.unread_count || 0))}
+          ${compactStat("K proplacení celkem", "approvalAmount", formatCurrency(summary.pending_gross_amount || 0))}
         </div>
       </section>
       ${approvalState.detail ? approvalDetailSection(approvalState.detail) : ""}
@@ -3673,7 +3819,7 @@ function approvalLimitPill(item) {
 
 function approvalCard(item) {
   const stage = String(item.stage || "manager");
-  const stageLabel = stage === "accounting" ? "Kontrola účetní" : "Finální schválení";
+  const stageLabel = stage === "accounting" ? "Kontrola účetní" : "Schválení vedoucím";
   return `
     <article class="approval-card ${approvalState.selectedApprovalId === item.approval_request_id ? "active" : ""}">
       <div>
@@ -3720,11 +3866,11 @@ function approvalDetailSection(detail) {
       </div>
       <div class="section-body approval-detail-body">
         <div class="approval-check-grid">
-          ${approvalCheck("Fáze schválení", isAccounting ? "Kontrola účetní" : "Finální schválení")}
+          ${approvalCheck("Krok schválení", isAccounting ? "Kontrola účetní" : "Schválení vedoucím")}
           ${approvalCheck("Žadatel", employee.name || "", employee.personalNumber ? `Os. č. ${employee.personalNumber}` : employee.email || "")}
           ${approvalCheck("Termín cesty", formatDateTime(order.plannedStartAt), formatDateTime(order.plannedEndAt))}
           ${approvalCheck("Účel a místo", order.purpose || "Bez účelu", order.destination || "Bez místa")}
-          ${approvalCheck("Lhůta schválení", approval.dueAt ? formatDateTime(approval.dueAt) : "Bez termínu", approval.isOverdue ? "Po termínu" : "V termínu")}
+          ${approvalCheck("Termín rozhodnutí", approval.dueAt ? formatDateTime(approval.dueAt) : "Není stanoven", approval.dueAt ? (approval.isOverdue ? "Po termínu" : "V termínu") : "")}
         </div>
 
         ${(() => {
@@ -3733,7 +3879,7 @@ function approvalDetailSection(detail) {
           const transport = Number(total.transportAmount || calc.totalTransport || 0);
           const over = transport - Number(limitInfo.maxTransportAmount);
           return over > 0.005
-            ? `<p class="inline-message is-error" role="alert"><span class="inline-message-icon" aria-hidden="true">!</span>Cestovné ${escapeHtml(formatCurrency(transport))} překračuje maximální dopravné ze žádosti ${escapeHtml(limitInfo.requestNo || "")} (${escapeHtml(formatCurrency(Number(limitInfo.maxTransportAmount)))}) o ${escapeHtml(formatCurrency(over))}.</p>`
+            ? `<p class="inline-message is-error" role="alert"><span class="inline-message-icon" aria-hidden="true">!</span>Dopravné v příkazu je ${escapeHtml(formatCurrency(transport))}, povoleno bylo ${escapeHtml(formatCurrency(Number(limitInfo.maxTransportAmount)))} (žádost ${escapeHtml(limitInfo.requestNo || "")}). Překročeno o ${escapeHtml(formatCurrency(over))}. Když příkaz schválíš, proplatí se celá částka. Jinak ho vrať k doplnění.</p>`
             : "";
         })()}
         <div class="approval-total-strip">
@@ -3748,12 +3894,12 @@ function approvalDetailSection(detail) {
             return `
               ${compactStat("Celkem", "approvalGross", formatCurrency(grossCzk))}
               ${hasFc ? compactStat(tripCurrency, "approvalGrossInCurrency", fc(grossCzk)) : ""}
-              ${compactStat("Cestovné", "approvalTransport", formatCurrency(total.transportAmount || calc.totalTransport || 0))}
-              ${hasTransportLimit(detail.travelRequest?.maxTransportAmount) ? compactStat("Max. dopravné", "approvalTransportLimit", formatCurrency(Number(detail.travelRequest.maxTransportAmount))) : ""}
+              ${compactStat("Dopravné", "approvalTransport", formatCurrency(total.transportAmount || calc.totalTransport || 0))}
+              ${hasTransportLimit(detail.travelRequest?.maxTransportAmount) ? compactStat("Povolené dopravné", "approvalTransportLimit", formatCurrency(Number(detail.travelRequest.maxTransportAmount))) : ""}
               ${compactStat("Stravné", "approvalMeals", formatCurrency(total.mealAmount || calc.totalMeals || 0))}
               ${compactStat("Nocležné", "approvalLodging", formatCurrency(total.lodgingAmount || calc.totalLodging || 0))}
               ${compactStat("Výdaje", "approvalOther", formatCurrency(total.otherAmount || calc.totalOther || 0))}
-              ${compactStat("K výplatě", "approvalBalance", formatCurrency(balanceCzk))}
+              ${compactStat("K výplatě po schválení", "approvalBalance", formatCurrency(balanceCzk))}
               ${hasFc ? compactStat(`K výplatě ${tripCurrency}`, "approvalBalanceInCurrency", fc(balanceCzk)) : ""}
             `;
           })()}
@@ -3802,6 +3948,13 @@ function approvalDetailSection(detail) {
         <div class="detail-panel">
           <h4>Doklady</h4>
           ${attachments.length ? attachments.map(att => approvalAttachmentRow(att, order.id)).join("") : `<p class="note">K příkazu nejsou přiložené doklady.</p>`}
+        </div>
+
+        <div class="approval-actions approval-actions-bottom">
+          <button type="button" class="primary-btn" data-approval-action="approved" data-approval-id="${escapeHtml(approval.id)}">${isAccounting ? "Schválit kontrolu účetní" : "Schválit"}</button>
+          <button type="button" class="secondary-btn" data-approval-action="returned" data-approval-id="${escapeHtml(approval.id)}">Vrátit k doplnění</button>
+          ${isAccounting ? "" : `<button type="button" class="status-btn danger" data-approval-action="rejected" data-approval-id="${escapeHtml(approval.id)}">Zamítnout</button>`}
+          <button type="button" class="secondary-btn" data-approval-action="back">Zpět na frontu</button>
         </div>
       </div>
     </section>
@@ -3947,6 +4100,16 @@ function heliosStagingSyncError(code = "") {
   return "zkontroluj připojení k MSSQL a staging tabulku";
 }
 
+const NETWORK_DECISION_ERROR = "Spojení se serverem selhalo, takže nevíme, jestli se rozhodnutí uložilo. Obnov frontu tlačítkem Obnovit a zkontroluj stav.";
+const decisionInFlight = new Set();
+
+function setDecisionButtonsBusy(requestId, busy) {
+  els.form.querySelectorAll(`[data-travel-request-id="${CSS.escape(requestId)}"]`).forEach((button) => {
+    button.disabled = busy;
+    button.setAttribute("aria-busy", busy ? "true" : "false");
+  });
+}
+
 async function decideTravelRequest(action, requestId) {
   if (!requestId) return;
   let reason = "";
@@ -3954,9 +4117,11 @@ async function decideTravelRequest(action, requestId) {
   if (action === "approved") {
     const field = els.form.querySelector(`[data-max-transport-for="${CSS.escape(requestId)}"]`);
     const raw = String(field?.value || "").trim().replace(/[\s ]/g, "").replace(/(kč|czk)$/i, "").replace(",", ".");
-    if (raw === "" || !/^\d+(\.\d{1,2})?$/.test(raw)) {
+    if (raw === "" || !/^\d+(\.\d{1,2})?$/.test(raw) || Number(raw) > 9999999) {
       // Jen zvyraznit pole - neprekreslovat, aby nezmizely castky rozepsane u ostatnich zadosti.
-      showToast("Před schválením vyplň maximální výši dopravného, např. 2000 nebo 1 500,50 Kč.", "error", 6000);
+      showToast(raw !== "" && /^\d+(\.\d{1,2})?$/.test(raw)
+        ? "Maximální dopravné může být nejvýš 9 999 999 Kč."
+        : "Před schválením vyplň maximální výši dopravného, např. 2000 nebo 1 500,50 Kč.", "error", 6000);
       field?.closest("label")?.classList.add("field-invalid");
       field?.addEventListener("input", () => field.closest("label")?.classList.remove("field-invalid"), { once: true });
       field?.focus();
@@ -3981,21 +4146,37 @@ async function decideTravelRequest(action, requestId) {
       return;
     }
   }
-  const response = await apiFetch(`/api/travel-requests/${encodeURIComponent(requestId)}/decision`, {
-    method: "POST",
-    body: JSON.stringify({ action, reason, maxTransportAmount }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    approvalState.message = travelRequestDecisionError(payload.error);
-  } else {
-    approvalState.message = action === "approved" ? "Žádost byla schválena." : "Žádost byla zamítnuta.";
+  if (decisionInFlight.has(requestId)) return;
+  decisionInFlight.add(requestId);
+  setDecisionButtonsBusy(requestId, true);
+  let response = null;
+  let payload = {};
+  try {
+    response = await apiFetch(`/api/travel-requests/${encodeURIComponent(requestId)}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ action, reason, maxTransportAmount }),
+    });
+    payload = await response.json().catch(() => ({}));
+  } catch {
+    response = null;
+  } finally {
+    decisionInFlight.delete(requestId);
   }
+  const resultMessage = !response
+    ? NETWORK_DECISION_ERROR
+    : !response.ok
+      ? travelRequestDecisionError(payload.error)
+      : action === "approved"
+        ? `Žádost byla schválena s limitem dopravného ${formatCurrency(Number(maxTransportAmount || 0))}.`
+        : "Žádost byla zamítnuta, žadatel uvidí tvůj důvod.";
   const typedLimits = {};
   els.form.querySelectorAll("[data-max-transport-for]").forEach((input) => {
     if (input.value) typedLimits[input.dataset.maxTransportFor] = input.value;
   });
   await loadApprovalData();
+  // loadApprovalData zprávu nuluje, proto ji nastavit až po načtení
+  approvalState.message = resultMessage;
+  showToast(resultMessage, response?.ok ? "success" : "error", 6000);
   renderApprovals();
   els.form.querySelectorAll("[data-max-transport-for]").forEach((input) => {
     if (typedLimits[input.dataset.maxTransportFor]) input.value = typedLimits[input.dataset.maxTransportFor];
@@ -4005,7 +4186,7 @@ async function decideTravelRequest(action, requestId) {
 function travelRequestDecisionError(code = "") {
   if (code === "missing_rejection_reason") return "Důvod zamítnutí je povinný.";
   if (code === "missing_max_transport") return "Před schválením vyplň maximální výši dopravného.";
-  if (code === "invalid_max_transport") return "Maximální výše dopravného musí být 0 nebo více Kč.";
+  if (code === "invalid_max_transport") return "Maximální dopravné musí být částka od 0 do 9 999 999 Kč, např. 2000 nebo 1 500,50.";
   if (code === "invalid_action") return "Neplatná akce žádosti.";
   if (code === "request_decision_failed") return "Žádost už byla vyřízena, nebo k ní nemáš přístup.";
   return "Rozhodnutí o žádosti se nepodařilo uložit.";
@@ -4034,7 +4215,7 @@ function renderList() {
     const filtered = visibleOrders().length > 0;
     els.list.innerHTML = filtered
       ? stateBlock({ kind: "empty", title: "Žádný příkaz neodpovídá hledání.", actions: `<button type="button" class="secondary-btn" data-state-action="clear-filter">Zrušit filtr</button>`, compact: true })
-      : stateBlock({ kind: "empty", title: "Zatím nemáš žádný cestovní příkaz.", compact: true });
+      : stateBlock({ kind: "empty", title: "Seznam příkazů je zatím prázdný.", compact: true });
     return;
   }
 
@@ -4046,7 +4227,7 @@ function renderList() {
     button.dataset.orderId = order.id;
     button.innerHTML = `
         <span class="order-list-title">
-          <span>${escapeHtml(order.number)}</span>
+          <span>${escapeHtml(displayOrderNumber(order))}</span>
         ${orderStatusPill(order)}
       </span>
       <span class="order-list-meta">${escapeHtml(order.employee.name || "Bez zaměstnance")}</span>
@@ -4090,7 +4271,7 @@ function renderForm(options = {}) {
     <div class="detail-column">
       <div class="form-header">
         <div>
-          <h2>${escapeHtml(order.number)}</h2>
+          <h2>${escapeHtml(displayOrderNumber(order))}</h2>
           <div class="header-meta">
             ${orderStatusPill(order)}
             <span>Aktualizováno ${formatDateTime(order.updatedAt)}</span>
@@ -5490,6 +5671,9 @@ async function handleFormClick(event) {
   if (removeBtn) {
     if (blockLockedOrderEdit(order)) return;
     const row = removeBtn.closest("[data-line-id]");
+    const lineToRemove = order.routeLines.find((line) => line.id === row?.dataset.lineId);
+    const lineLabel = [lineToRemove?.from, lineToRemove?.to].filter(Boolean).join(" → ");
+    if (!(await appConfirm(`Opravdu smazat jízdu${lineLabel ? ` ${lineLabel}` : ""}?`, { title: "Smazat jízdu", confirmText: "Smazat", danger: true }))) return;
     if (order.routeLines.length === 1) {
       order.routeLines = [createBlankLine()];
     } else {
@@ -5587,6 +5771,9 @@ async function handleFormClick(event) {
   } else if (action === "sync-trip-dates") {
     if (blockLockedOrderEdit(order)) return;
     syncTripDates(order);
+    showToast(order.trip.startAt
+      ? `Začátek a konec cesty: ${formatDateTime(order.trip.startAt)} – ${formatDateTime(order.trip.endAt)}.`
+      : "U jízd zatím nejsou vyplněné časy odjezdu a příjezdu.", order.trip.startAt ? "success" : "warning", 6000);
   } else if (action === "check-rates") {
     actionBtn.disabled = true;
     actionBtn.textContent = "Kontroluji MPSV…";
@@ -5728,6 +5915,9 @@ async function submitOrderForApproval(order) {
   if (routeValidation.lines.length !== order.routeLines.length) {
     order.routeLines = routeValidation.lines;
   }
+  if (routeValidation.tripDatesSynced) {
+    showToast(`Začátek a konec cesty jsem podle jízd nastavila na ${formatDateTime(order.trip.startAt)} – ${formatDateTime(order.trip.endAt)}.`, "info", 7000);
+  }
   const calculation = calculateOrder(order);
   try {
     const response = await apiFetch("/api/travel-orders/submit", {
@@ -5754,6 +5944,8 @@ async function submitOrderForApproval(order) {
       order.approval = order.approval || {};
       order.approval.approverUserId = payload.submission.approver_user_id;
     }
+    const approverName = (orderApproverOptions().find((item) => item.id === order.approval?.approverUserId) || {}).name || "";
+    showToast(`Cestovní příkaz ${order.number || ""} je odeslaný ke schválení${approverName ? ` (${approverName})` : ""}. Teď ho nejde měnit; kdyby ho schvalovatel vrátil k doplnění, upravíš ho a pošleš znovu.`, "success", 8000);
     await refreshNotificationBadge();
     return true;
   } catch {
@@ -5818,11 +6010,8 @@ function normalizeRouteLinesForSubmit(order) {
       };
     }
     if (!String(line.purpose || "").trim()) {
-      return {
-        ok: false,
-        lines,
-        message: `Úsek ${index + 1} nemá vyplněný účel úseku.`,
-      };
+      // Ucel jizdy je obvykle stejny jako ucel cele cesty - nenutit ho psat znovu.
+      line.purpose = tripPurpose;
     }
     lines.push(line);
   }
@@ -5831,16 +6020,36 @@ function normalizeRouteLinesForSubmit(order) {
     return {
       ok: false,
       lines,
-      message: "Dopl ? alespo ? jeden úplný řádek vyúčtování cesty.",
+      message: "Doplň aspoň jednu úplnou jízdu.",
     };
   }
 
+  const tripDatesSynced = alignTripDatesWithLines(order, lines);
   const tripDateValidation = validateTripDatesAgainstRouteLines(order.trip || {}, lines);
   if (!tripDateValidation.ok) {
     return { ...tripDateValidation, lines };
   }
 
-  return { ok: true, lines };
+  return { ok: true, lines, tripDatesSynced };
+}
+
+// Zacatek a konec cesty v hlavicce = prvni odjezd a posledni prijezd z jizd.
+function alignTripDatesWithLines(order, lines) {
+  let first = null;
+  let last = null;
+  lines.forEach((line) => {
+    const startKey = dateMinuteKey(line.startAt);
+    const endKey = dateMinuteKey(line.endAt);
+    if (startKey !== null && (!first || startKey < first.key)) first = { key: startKey, value: line.startAt };
+    if (endKey !== null && (!last || endKey > last.key)) last = { key: endKey, value: line.endAt };
+  });
+  if (!first || !last || !order.trip) return false;
+  const changed = dateMinuteKey(order.trip.startAt) !== first.key || dateMinuteKey(order.trip.endAt) !== last.key;
+  if (changed) {
+    order.trip.startAt = first.value;
+    order.trip.endAt = last.value;
+  }
+  return changed;
 }
 
 function validateTripDatesAgainstRouteLines(trip, lines) {
@@ -5849,7 +6058,7 @@ function validateTripDatesAgainstRouteLines(trip, lines) {
   if (headerStartKey === null || headerEndKey === null) {
     return {
       ok: false,
-      message: "V hlavičce dopl ? datum/čas začátku i konce pracovní cesty.",
+      message: "Na záložce Cesta doplň datum a čas začátku i konce cesty.",
     };
   }
   if (headerEndKey < headerStartKey) {
@@ -5914,12 +6123,12 @@ function submitErrorMessage(code, payload = {}) {
   if (code === "self_approval_not_allowed") return "Vlastní cestovní příkaz nejde schválit sám sobě.";
   if (code === "approver_not_available") return "Vybraný schvalovatel není pro tohoto zaměstnance povolený.";
   if (code === "invalid_approver") return "Vybraný schvalovatel není platný.";
-  if (code === "missing_route_lines") return "Dopl ? alespo ? jeden úplný řádek vyúčtování cesty.";
+  if (code === "missing_route_lines") return "Doplň aspoň jednu úplnou jízdu.";
   if (code === "route_line_missing_dates") return `Úsek ${payload.line || ""} nemá vyplněné datum/čas odjezdu i příjezdu.`;
   if (code === "route_line_missing_foreign_country") return `Úsek ${payload.line || ""} je zahraniční, ale nemá vybranou zemi.`;
   if (code === "route_line_invalid_dates") return `Úsek ${payload.line || ""} má neplatný datum/čas odjezdu nebo příjezdu.`;
   if (code === "route_line_invalid_range") return `Úsek ${payload.line || ""} má příjezd dříve než odjezd.`;
-  if (code === "missing_trip_dates") return "V hlavičce dopl ? datum/čas začátku i konce pracovní cesty.";
+  if (code === "missing_trip_dates") return "Na záložce Cesta doplň datum a čas začátku i konce cesty.";
   if (code === "trip_dates_invalid_range") return "V hlavičce je konec pracovní cesty dříve než začátek.";
   if (code === "trip_dates_mismatch") {
     return `Datumy v hlavičce neodpovídají položkám. V hlavičce má být ${formatDateTime(payload.expectedStartAt)} až ${formatDateTime(payload.expectedEndAt)}. Použij tlačítko "Převzít první a poslední čas" a odešli znovu.`;
@@ -5949,7 +6158,7 @@ function pendingRequestCard(item) {
       </div>
       <div class="approval-actions request-decision-actions">
         <label class="max-transport-field">
-          <span>Max. dopravné (Kč)</span>
+          <span>Max. dopravné (Kč) <small>– vyplň jen při schválení</small></span>
           <input type="text" inputmode="decimal" autocomplete="off" placeholder="např. 2 000" data-max-transport-for="${escapeHtml(item.id)}" />
         </label>
         <button type="button" class="primary-btn" data-travel-request-action="approved" data-travel-request-id="${escapeHtml(item.id)}">Schválit</button>
@@ -6213,6 +6422,16 @@ async function useAsBase(sampleId) {
 // Vraci Promise: alert -> undefined, confirm -> true/false, prompt -> text nebo null (zruseno),
 // choose -> vybrana hodnota nebo null.
 
+let lastDialogClosedAt = 0;
+// Klepnuti, ktere doleti tesne po zavreni dialogu (dvojite klepnuti, „duchovy“ klik na mobilu),
+// nesmi spustit tlacitko, ktere bylo pod dialogem.
+document.addEventListener("click", (event) => {
+  if (Date.now() - lastDialogClosedAt < 450 && !event.target.closest("dialog")) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
+
 function appDialog(options = {}) {
   const {
     title = "Upozornění",
@@ -6275,6 +6494,7 @@ function appDialog(options = {}) {
     const finish = (value) => {
       if (settled) return;
       settled = true;
+      lastDialogClosedAt = Date.now();
       if (dialog.open) dialog.close();
       dialog.remove();
       if (previousFocus && typeof previousFocus.focus === "function" && document.contains(previousFocus)) {
@@ -6552,6 +6772,26 @@ function initTooltips() {
   });
 }
 
+// Rucne napsane datum a cas: "15. 12. 2026 7:00", "15.12.2026 14:30", "15.12. 7:00" (letosni rok),
+// "2026-12-15 07:00" i "2026-12-15T07:00". Bez casu = 0:00.
+function parseCzechDateTime(text) {
+  const value = String(text || "").trim();
+  if (!value) return undefined;
+  let m = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (m) {
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0));
+    return isNaN(d.getTime()) ? undefined : d;
+  }
+  m = value.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})?\s*(?:(\d{1,2})[:.](\d{2}))?$/);
+  if (m) {
+    const year = m[3] ? Number(m[3]) : new Date().getFullYear();
+    const d = new Date(year, Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0));
+    const valid = !isNaN(d.getTime()) && d.getDate() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1;
+    return valid ? d : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Initialize Flatpickr datetime pickers for all datetime-local inputs
  */
@@ -6582,8 +6822,11 @@ function initDateTimePickers() {
       altFormat: "j. n. Y H:i",  // Zobrazovaný formát pro uživatele
       locale: "cs",
       minuteIncrement: 1,
+      allowInput: true,           // datum a cas jde i napsat (15. 12. 2026 7:00, 15.12.2026 7:00, 2026-12-15 07:00)
+      parseDate: parseCzechDateTime,
       closeOnSelect: false,       // Kalendář zůstane otevřený — uživatel může upravit čas a pak kliknout OK
       defaultDate: defaultDate,   // Předvyplnění existující hodnoty přes Date objekt (bypasuje parsování dateFormat)
+      clickOpens: !input.disabled,
       onReady: function(selectedDates, dateStr, instance) {
         // Přidat tlačítko OK pro potvrzení výběru
         const okBtn = document.createElement("button");
@@ -6594,6 +6837,7 @@ function initDateTimePickers() {
           instance.close();
         });
         instance.calendarContainer.appendChild(okBtn);
+        if (input.disabled && instance.altInput) instance.altInput.disabled = true;
       },
       onChange: function(selectedDates, dateStr, instance) {
         // Převod z "YYYY-MM-DD HH:mm" (Flatpickr formát) zpět na ISO "YYYY-MM-DDTHH:mm"
@@ -7830,7 +8074,7 @@ async function decideApproval(action, approvalId) {
     const isReturn = action === "returned";
     const answer = await appPrompt(isReturn ? "Důvod vrácení (uvidí ho žadatel)" : "Důvod zamítnutí (uvidí ho žadatel)", {
       title: isReturn ? "Vrátit příkaz k doplnění" : "Zamítnout cestovní příkaz",
-      confirmText: isReturn ? "Vrátit k doplnění" : "Zamítnout",
+      confirmText: isReturn ? "Odeslat zpět žadateli" : "Potvrdit zamítnutí",
       danger: !isReturn,
       multiline: true,
       required: true,
@@ -7844,26 +8088,46 @@ async function decideApproval(action, approvalId) {
       return;
     }
   }
-  const response = await apiFetch(`/api/approval-requests/${approvalId}/decision`, {
+  if (decisionInFlight.has(approvalId)) return;
+  const decisionContext = { employeeName: approvalState.detail?.employee?.name || "", orderNo: approvalState.detail?.order?.number || "" };
+  decisionInFlight.add(approvalId);
+  let response = null;
+  let payload = {};
+  try {
+    response = await apiFetch(`/api/approval-requests/${approvalId}/decision`, {
     method: "POST",
     body: JSON.stringify({ action, comment }),
   });
-  const payload = await response.json().catch(() => ({}));
+    payload = await response.json().catch(() => ({}));
+  } catch {
+    response = null;
+  } finally {
+    decisionInFlight.delete(approvalId);
+  }
 
-  if (!response.ok) {
-    approvalState.message = approvalDecisionErrorMessage(payload.error, stage);
+  let resultMessage;
+  if (!response) {
+    resultMessage = NETWORK_DECISION_ERROR;
+  } else if (!response.ok) {
+    resultMessage = approvalDecisionErrorMessage(payload.error, stage);
   } else {
-    approvalState.message = approvalDecisionMessage(action, payload.decision, stage);
+    resultMessage = approvalDecisionMessage(action, payload.decision, stage, decisionContext);
     approvalState.detail = null;
     approvalState.selectedApprovalId = null;
   }
 
   await loadApprovalData();
+  approvalState.message = resultMessage;
+  showToast(resultMessage, response?.ok ? "success" : "error", 6000);
   renderApprovals();
   refreshNotificationBadge();
 }
 
-function approvalDecisionMessage(action, decision = {}, stage = "manager") {
+function approvalDecisionMessage(action, decision = {}, stage = "manager", context = {}) {
+  const who = context.employeeName ? ` (${context.employeeName})` : "";
+  const no = decision.order_no || context.orderNo || "";
+  if (action === "returned") return `Cestovní příkaz ${no} byl vrácen žadateli${who} k doplnění.`.replace("  ", " ");
+  if (action === "rejected") return `Cestovní příkaz ${no} byl zamítnut${who ? `, žadatel${who} dostane e-mail` : ""}.`.replace("  ", " ");
   if (action !== "approved") return "Rozhodnutí bylo uloženo.";
   if (stage === "accounting") return "Kontrola účetní byla schválena a předána finálnímu schvalovateli.";
   const sync = decision.helios_staging_sync;

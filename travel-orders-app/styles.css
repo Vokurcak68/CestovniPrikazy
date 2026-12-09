@@ -3382,7 +3382,7 @@ label > span:first-child,
   }
 }
 
-@media (max-width: 374px) {
+@media (max-width: 400px) {
   .top-actions > button {
     font-size: 11px;
     padding-left: 0;
@@ -3731,4 +3731,75 @@ body[data-app-mode]:not([data-app-mode="orders"]) .sidebar .filters {
 .draft-save-status.is-error {
   color: var(--oresi-red);
   font-weight: 700;
+}
+
+/* "Dalsi": vedlejsi polozky se otevrou jako rada NAD hlavni radou;
+   hlavni rada i tlacitko "Dalsi" zustanou na stejnem miste (lista roste nahoru). */
+@media (max-width: 760px) {
+  .top-actions > #ordersModeBtn,
+  .top-actions > #requestsModeBtn,
+  .top-actions > #approvalsModeBtn,
+  .top-actions > #profileModeBtn,
+  .top-actions > .nav-more-btn {
+    grid-row: 1;
+  }
+
+  .nav-more-open .top-actions > #ordersModeBtn,
+  .nav-more-open .top-actions > #requestsModeBtn,
+  .nav-more-open .top-actions > #approvalsModeBtn,
+  .nav-more-open .top-actions > #profileModeBtn,
+  .nav-more-open .top-actions > .nav-more-btn {
+    grid-row: 2;
+  }
+
+  .nav-more-open .top-actions > #adminModeBtn,
+  .nav-more-open .top-actions > #samplesModeBtn,
+  .nav-more-open .top-actions > #logoutBtn {
+    grid-row: 1;
+  }
+}
+
+/* Detail schvalovani na mobilu: hlavicka pod sebou, udaje ve dvou sloupcich, tabulka se posouva uvnitr */
+.approval-detail-body > * {
+  min-width: 0;
+}
+
+.approval-detail-body .table-wrap {
+  max-width: 100%;
+}
+
+.approval-actions-bottom {
+  justify-content: flex-start;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 760px) {
+  .approval-detail > .section-header {
+    display: grid;
+    gap: 10px;
+  }
+
+  .approval-detail > .section-header .approval-actions,
+  .approval-actions-bottom {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    justify-content: stretch;
+  }
+
+  .approval-detail .approval-actions button {
+    width: 100%;
+  }
+
+  .approval-check-grid {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .approval-check-grid > * {
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: auto;
+  }
 }

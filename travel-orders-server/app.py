@@ -1854,11 +1854,22 @@ def travel_request_decision(travel_request_id):
         return jsonify({"error": "missing_rejection_reason"}), 400
     max_transport = ""
     if action == "approved":
-        raw_max_transport = str(payload.get("maxTransportAmount") if payload.get("maxTransportAmount") is not None else "").strip().replace(" ", "").replace(",", ".")
+        raw_max_transport = payload.get("maxTransportAmount")
+        if isinstance(raw_max_transport, bool):
+            return jsonify({"error": "invalid_max_transport"}), 400
+        if isinstance(raw_max_transport, (int, float)):
+            raw_max_transport = repr(raw_max_transport)
+        # vsechny druhy mezer pryc (i pevna a uzka), desetinna carka -> tecka
+        raw_max_transport = re.sub(r"\s+", "", str(raw_max_transport or "")).replace(",", ".")
+        if not raw_max_transport:
+            return jsonify({"error": "missing_max_transport"}), 400
+        # jen cislice s nejvyse dvema desetinnymi misty (zadne 1e3, 1_000 ani jine cislice)
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,2})?|[0-9]+\.0+", raw_max_transport):
+            return jsonify({"error": "invalid_max_transport"}), 400
         try:
             max_transport_value = float(raw_max_transport)
         except ValueError:
-            return jsonify({"error": "missing_max_transport"}), 400
+            return jsonify({"error": "invalid_max_transport"}), 400
         if not math.isfinite(max_transport_value) or max_transport_value < 0 or max_transport_value > 9_999_999:
             return jsonify({"error": "invalid_max_transport"}), 400
         max_transport = f"{max_transport_value:.2f}"
@@ -5748,7 +5759,7 @@ def save_travel_order_draft():
             helios_exported_at = NULL,
             updated_at = now()
         WHERE travel.travel_order.owner_user_id = :'owner_user_id'::uuid
-        RETURNING id, order_no
+        RETURNING id, order_no, updated_at
       ),
       saved_total AS (
         INSERT INTO travel.travel_order_total(
@@ -5926,7 +5937,7 @@ def save_travel_order_draft():
       )
       SELECT to_jsonb(t)::text
       FROM (
-        SELECT id::text AS travel_order_id, order_no
+        SELECT id::text AS travel_order_id, order_no, updated_at
         FROM saved_order
       ) t;
     """
