@@ -260,6 +260,7 @@ els.logoutBtn.addEventListener("click", logout);
         requestState.draft = null;
         clearRequestErrors();
         renderRequests();
+        showSelectedDetail();
         return;
       }
 
@@ -270,6 +271,7 @@ els.logoutBtn.addEventListener("click", logout);
         requestState.draft = null;
         clearRequestErrors();
         renderRequests();
+        showSelectedDetail();
         return;
       }
 
@@ -303,6 +305,7 @@ els.logoutBtn.addEventListener("click", logout);
       attachmentFormVisible = false; // Hide attachment form when switching orders
       saveState();
       render();
+      showSelectedDetail();
       refreshTripDateRates(getSelectedOrder());
     });
 
@@ -1042,6 +1045,7 @@ function handleStartupFailure(error) {
 
 function resetViewportScroll() {
   window.scrollTo(0, 0);
+  els.form?.closest(".main-panel")?.scrollTo({ top: 0 });
 }
 
 async function logout() {
@@ -1584,6 +1588,10 @@ function adminSidebar() {
 }
 
 function showAdminUserDetail() {
+  showSelectedDetail();
+}
+
+function showSelectedDetail() {
   // Na sirokem displeji se seznam i detail posouvaji samostatne: detail vratit nahoru.
   els.form.closest(".main-panel")?.scrollTo({ top: 0 });
   // Na uzsim displeji je detail pod seznamem: dojet k nemu.

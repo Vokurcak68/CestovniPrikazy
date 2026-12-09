@@ -2611,46 +2611,53 @@ body[data-app-mode="admin"] .sidebar .filters {
   display: none;
 }
 
-@media (min-width: 1101px) {
-  body[data-app-mode="admin"] .app-shell {
+/* Seznam vlevo a detail vpravo se posouvaji samostatne (prikazy, zadosti, schvalovani, uzivatele...).
+   Seznam primo v #ordersList (prikazy) nebo vnoreny .orders-list (zadosti, uzivatele). */
+@media screen and (min-width: 1101px) {
+  body:not(.login-mode) .app-shell {
     height: 100vh;
     min-height: 0;
   }
 
-  body[data-app-mode="admin"] .workspace {
+  body:not(.login-mode) .workspace {
     min-height: 0;
     overflow: hidden;
   }
 
-  body[data-app-mode="admin"] .sidebar {
+  body:not(.login-mode) .sidebar {
     min-height: 0;
     overflow: hidden;
   }
 
-  body[data-app-mode="admin"] #ordersList {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    overflow: hidden;
-  }
-
-  body[data-app-mode="admin"] .admin-user-list {
+  body:not(.login-mode) #ordersList {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
     align-content: start;
   }
 
-  body[data-app-mode="admin"] .main-panel {
+  body:not(.login-mode) #ordersList:has(> .orders-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  body:not(.login-mode) #ordersList > .orders-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    align-content: start;
+  }
+
+  body:not(.login-mode) .main-panel {
     min-height: 0;
     overflow-y: auto;
   }
 }
 
 @media (max-width: 1100px) {
-  body[data-app-mode="admin"] #ordersList {
+  #ordersList:has(> .orders-list) {
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -2658,7 +2665,7 @@ body[data-app-mode="admin"] .sidebar .filters {
     overflow: visible;
   }
 
-  body[data-app-mode="admin"] .admin-user-list {
+  #ordersList > .orders-list {
     max-height: 50vh;
   }
 }
