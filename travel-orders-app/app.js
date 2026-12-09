@@ -284,6 +284,7 @@ els.logoutBtn.addEventListener("click", logout);
       if (adminItem) {
         adminState.selectedUserId = adminItem.dataset.adminUserId;
         renderAdmin();
+        showAdminUserDetail();
         return;
       }
 
@@ -291,6 +292,7 @@ els.logoutBtn.addEventListener("click", logout);
       if (newAdmin) {
         adminState.selectedUserId = "new";
         renderAdmin();
+        showAdminUserDetail();
         return;
       }
 
@@ -830,26 +832,35 @@ function showLogin(error = "", message = "") {
   overlay.innerHTML = `
     <form class="login-panel" autocomplete="on">
       <div>
-        <p class="eyebrow">Lokální režim</p>
+        <p class="eyebrow">Cestovní příkazy</p>
         <h2>Přihlášení</h2>
       </div>
       <label>
-        <span>Uživatel nebo e-mail</span>
+        <span>Uživatelské jméno do Heliosu</span>
         <input name="login" type="text" autocomplete="username" value="${escapeHtml(localStorage.getItem(LAST_LOGIN_KEY) || "")}" required />
       </label>
       <label>
-        <span>Heslo</span>
+        <span>Heslo do Heliosu</span>
         <input name="password" type="password" autocomplete="current-password" required />
       </label>
+      <p class="note">Přihlas se stejným jménem a heslem jako do Heliosu. Heslo se mění v Heliosu.</p>
       <p class="inline-message" ${message ? "" : "hidden"}>${escapeHtml(message)}</p>
       <p class="login-error" ${error ? "" : "hidden"}>${escapeHtml(error)}</p>
       <button class="primary-btn" type="submit">Přihlásit</button>
-      <button class="secondary-btn" type="button" data-auth-register>Vytvořit účet</button>
     </form>
   `;
   document.body.append(overlay);
   overlay.querySelector("form").addEventListener("submit", handleLogin);
-  overlay.querySelector("[data-auth-register]").addEventListener("click", () => showRegister());
+}
+
+function loginErrorMessage(code) {
+  if (code === "too_many_attempts") return "Příliš mnoho neúspěšných pokusů. Zkus to znovu za 15 minut.";
+  if (code === "helios_password_expired") return "Heslo do Heliosu vypršelo nebo je potřeba ho změnit. Změň si ho v Heliosu a přihlas se znovu.";
+  if (code === "helios_no_access") return "Tvůj účet v Heliosu nemá přístup do databáze. Obrať se na správce Heliosu.";
+  if (code === "helios_unavailable") return "Ověření přes Helios je teď nedostupné. Zkus to za chvíli znovu.";
+  if (code === "account_disabled") return "Účet je v aplikaci vypnutý. Obrať se na správce aplikace.";
+  if (code === "helios_user_conflict") return "Účet z Heliosu se nepodařilo spárovat s uživatelem aplikace. Obrať se na správce aplikace.";
+  return "Neplatné jméno nebo heslo.";
 }
 
 function showRegister(error = "", message = "") {
@@ -918,7 +929,8 @@ async function handleLogin(event) {
     });
 
     if (!response.ok) {
-      throw new Error("Neplatné přihlašovací údaje.");
+      const errorPayload = await response.json().catch(() => ({}));
+      throw new Error(loginErrorMessage(errorPayload.error));
     }
 
     const payload = await response.json();
@@ -1101,6 +1113,7 @@ function render() {
 
 function updateModeButtons() {
   enforceAppModeAccess();
+  document.body.dataset.appMode = appMode;
   [els.ordersMode, els.requestsMode, els.approvalsMode, els.profileMode, els.adminMode, els.samplesMode].forEach((button) => button?.classList.remove("active"));
   if (appMode === "orders") els.ordersMode?.classList.add("active");
   if (appMode === "requests") els.requestsMode?.classList.add("active");
@@ -1468,7 +1481,20 @@ function renderAdmin() {
   }
   els.empty.hidden = true;
   els.form.hidden = false;
+  const listScrollTop = els.list.querySelector(".admin-user-list")?.scrollTop || 0;
+  const searchHadFocus = document.activeElement?.matches?.("[data-admin-user-search]");
   els.list.innerHTML = adminSidebar();
+  const userList = els.list.querySelector(".admin-user-list");
+  if (userList) userList.scrollTop = listScrollTop;
+  const searchInput = els.list.querySelector("[data-admin-user-search]");
+  searchInput?.addEventListener("input", () => {
+    adminState.query = searchInput.value;
+    applyAdminUserFilter();
+    const list = els.list.querySelector(".admin-user-list");
+    if (list) list.scrollTop = 0;
+  });
+  if (searchHadFocus) searchInput?.focus();
+  applyAdminUserFilter();
   const selected = getSelectedAdminUser();
 
   els.form.innerHTML = `
@@ -1477,7 +1503,7 @@ function renderAdmin() {
         <div>
           <h2>Správa uživatelů</h2>
           <div class="header-meta">
-            <span>Lokální účty dnes, Helios synchronizace později</span>
+            <span>Uživatelé se přebírají z Heliosu, lokální účty zůstávají pro správce</span>
           </div>
         </div>
         <div class="header-actions">
@@ -1492,22 +1518,71 @@ function renderAdmin() {
   `;
 }
 
+function adminUserSearchText(user) {
+  return normalize([
+    user.display_name,
+    user.login_name,
+    user.email,
+    user.personal_number,
+    user.cost_center_code,
+    user.cost_center_name,
+  ].filter(Boolean).join(" "));
+}
+
+function applyAdminUserFilter() {
+  const terms = normalize(adminState.query || "").split(/\s+/).filter(Boolean);
+  let visible = 0;
+  els.list.querySelectorAll("[data-admin-user-id]").forEach((item) => {
+    const text = item.dataset.adminSearch || "";
+    const match = terms.every((term) => text.includes(term));
+    item.hidden = !match;
+    if (match) visible += 1;
+  });
+  const count = els.list.querySelector("[data-admin-user-count]");
+  if (count) {
+    count.textContent = terms.length
+      ? `Nalezeno ${visible} z ${adminState.users.length}`
+      : `Celkem ${adminState.users.length} uživatelů`;
+  }
+  const empty = els.list.querySelector("[data-admin-user-empty]");
+  if (empty) empty.hidden = visible > 0 || !adminState.users.length;
+}
+
 function adminSidebar() {
   const items = adminState.users.map((user) => `
-    <button type="button" class="order-list-item ${user.id === adminState.selectedUserId ? "active" : ""}" data-admin-user-id="${escapeHtml(user.id)}">
+    <button type="button" class="order-list-item ${user.id === adminState.selectedUserId ? "active" : ""}" data-admin-user-id="${escapeHtml(user.id)}" data-admin-search="${escapeHtml(adminUserSearchText(user))}">
       <span class="order-list-title">
         <span>${escapeHtml(user.display_name)}</span>
         ${user.is_active ? `<span class="status-pill status-approved">Aktivní</span>` : `<span class="status-pill status-rejected">Vypnutý</span>`}
       </span>
-      <span class="order-list-meta">${escapeHtml(user.email || user.login_name)}</span>
+      <span class="order-list-meta">${escapeHtml(user.login_name)}${user.email && user.email !== user.login_name ? ` · ${escapeHtml(user.email)}` : ""}</span>
       <span class="order-list-meta">Schvalovatel: ${escapeHtml(user.default_approver_name || "nenastaven")}</span>
     </button>
   `).join("");
 
   return `
     <button type="button" class="primary-btn full-width" data-admin-new>Nový uživatel</button>
-    <div class="orders-list">${items || `<p class="note">Zatím nejsou žádní uživatelé.</p>`}</div>
+    <label class="admin-user-search">
+      <span>Hledat uživatele</span>
+      <input type="search" data-admin-user-search placeholder="Jméno, login, e-mail, os. číslo, středisko" autocomplete="off" value="${escapeHtml(adminState.query || "")}" />
+    </label>
+    <p class="note admin-user-count" data-admin-user-count></p>
+    <div class="orders-list admin-user-list">
+      ${items || `<p class="note">Zatím nejsou žádní uživatelé.</p>`}
+      <p class="note" data-admin-user-empty hidden>Nikoho takového jsem nenašla.</p>
+    </div>
   `;
+}
+
+function showAdminUserDetail() {
+  // Na sirokem displeji se seznam i detail posouvaji samostatne: detail vratit nahoru.
+  els.form.closest(".main-panel")?.scrollTo({ top: 0 });
+  // Na uzsim displeji je detail pod seznamem: dojet k nemu.
+  if (window.matchMedia("(max-width: 1100px)").matches) {
+    els.form.scrollIntoView({ block: "start", behavior: "smooth" });
+  } else {
+    window.scrollTo({ top: 0 });
+  }
 }
 
 function getSelectedAdminUser() {
@@ -1874,16 +1949,41 @@ function adminSyncSection() {
       </div>
       <div class="section-body sync-grid">
         <div>
-          <strong>Teď</strong>
-          <p class="note">Uživatelé jsou lokální. Schvalovatel se nastavuje ručně v profilu zaměstnance.</p>
+          <strong>Přihlášení</strong>
+          <p class="note">Zaměstnanci se přihlašují jménem (LoginId) a heslem do Heliosu. Při prvním přihlášení se účet založí sám, včetně vozidel.</p>
         </div>
         <div>
-          <strong>Později</strong>
-          <p class="note">Synchronizace z Heliosu plní osobní údaje, středisko, vozidla a příznak schvalovatele.</p>
+          <strong>Synchronizace</strong>
+          <p class="note">Každých 6 hodin se z Heliosu převezme jméno, osobní číslo, středisko, pracovní e-mail a příznak schvalovatele. Kdo z Heliosu zmizí, je vypnut.</p>
+          <button type="button" class="secondary-btn" data-admin-action="helios-sync" ${adminState.syncing ? "disabled" : ""}>${adminState.syncing ? "Synchronizuji…" : "Synchronizovat teď"}</button>
         </div>
       </div>
     </section>
   `;
+}
+
+async function runAdminHeliosSync() {
+  adminState.syncing = true;
+  adminState.message = "";
+  renderAdmin();
+  try {
+    const response = await apiFetch("/api/admin/users/helios-sync", { method: "POST" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      adminState.message = payload.error === "helios_unavailable"
+        ? "Helios je teď nedostupný, synchronizace neproběhla."
+        : "Synchronizace z Heliosu se nepodařila.";
+    } else {
+      const sync = payload.sync || {};
+      adminState.message = `Synchronizace z Heliosu hotová: ${sync.source || 0} zaměstnanců, nových ${sync.inserted || 0}, aktualizováno ${sync.updated || 0}, vypnuto ${sync.deactivated || 0}${sync.skipped ? `, přeskočeno ${sync.skipped}` : ""}.`;
+      await loadAdminData();
+    }
+  } catch {
+    adminState.message = "Synchronizace z Heliosu se nepodařila.";
+  } finally {
+    adminState.syncing = false;
+    renderAdmin();
+  }
 }
 
 async function saveAdminUserFromForm() {
@@ -4893,6 +4993,8 @@ async function handleFormClick(event) {
       await deleteAdminUser(selected);
     } else if (adminAction.dataset.adminAction === "add-vehicle") {
       addAdminVehicleCard();
+    } else if (adminAction.dataset.adminAction === "helios-sync") {
+      await runAdminHeliosSync();
     }
     return;
   }

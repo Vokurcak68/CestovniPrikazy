@@ -454,8 +454,10 @@ def send_app_email(to_email: str, subject: str, body: str) -> tuple[bool, str]:
             if SMTP_USER:
                 smtp.login(SMTP_USER, SMTP_PASSWORD)
             smtp.send_message(msg)
+        print(f"[email] Odeslano: {to_email} | {subject}", flush=True)
         return True, ""
     except Exception as exc:
+        print(f"[email] CHYBA pri odeslani na {to_email} | {subject}: {exc}", flush=True)
         return False, str(exc)
 
 
@@ -610,10 +612,13 @@ def login():
       ) t;
     """
     users = run_psql_json(auth_sql, {"login": login_name, "password": password})
-    if not users:
-        return jsonify({"error": "invalid_credentials"}), 401
+    if users:
+        user = users[0]
+    else:
+        user, error_code, status = helios_authenticate(login_name, password)
+        if not user:
+            return jsonify({"error": error_code}), status
 
-    user = users[0]
     token = secrets.token_urlsafe(36)
     hashed = token_hash(token)
     session_sql = """
@@ -1088,11 +1093,9 @@ def find_user_identity_conflict(login_name: str, email: str = "", user_id: str =
           AND (
             u.login_name = :'login_name'::citext
             OR (
+              -- e-mail muze byt sdileny (prodejny), nesmi jen kolidovat s cizim loginem
               NULLIF(:'email', '') IS NOT NULL
-              AND (
-                u.email = :'email'::citext
-                OR u.login_name = :'email'::citext
-              )
+              AND u.login_name = :'email'::citext
             )
           )
         ORDER BY CASE WHEN u.login_name = :'login_name'::citext THEN 0 ELSE 1 END
@@ -8284,6 +8287,498 @@ def get_sample_orders():
     return jsonify(result)
 
 
+# ==== Prihlaseni a synchronizace uzivatelu z Heliosu ====
+# Uzivatel se prihlasuje svym LoginId z Heliosu (= SQL login) a heslem do Heliosu.
+# Heslo aplikace nikde neuklada: overi ho pokusem o pripojeni na SQL Server.
+
+HELIOS_LOGIN_ENABLED = os.environ.get("HELIOS_LOGIN_ENABLED", "true").lower() in {"1", "true", "yes"}
+HELIOS_LOGIN_WINDOW_MINUTES = 15
+HELIOS_LOGIN_MAX_FAILURES = 5
+HELIOS_LOGIN_MAX_IP_FAILURES = 20
+HELIOS_USER_SYNC_INTERVAL_HOURS = float(os.environ.get("HELIOS_USER_SYNC_INTERVAL_HOURS", "6") or 0)
+HELIOS_USER_SYNC_MIN_ROWS = 10
+
+
+def odbc_value(value: str) -> str:
+    return "{" + str(value).replace("}", "}}") + "}"
+
+
+def erp_connect(uid: str, pwd: str, timeout: int = 15):
+    import pyodbc
+
+    conn_str = (
+        "DRIVER={SQL Server};"
+        f"SERVER={ERP_DB_SERVER};"
+        f"DATABASE={ERP_DB_NAME};"
+        f"UID={odbc_value(uid)};"
+        f"PWD={odbc_value(pwd)};"
+    )
+    return pyodbc.connect(conn_str, timeout=timeout)
+
+
+def erp_json_value(value):
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return None
+    return str(value)
+
+
+def fetch_erp_users(login_id: str = "") -> list[dict]:
+    if not all((ERP_DB_SERVER, ERP_DB_NAME, ERP_DB_USER, ERP_DB_PASSWORD)):
+        raise ErpError("ERP database connection is not configured.")
+    view = quote_mssql_identifier(ERP_USERS_VIEW)
+    sql = f"SELECT * FROM {view}"
+    params = []
+    if login_id:
+        sql += " WHERE LOWER(LTRIM(RTRIM(CAST([LoginId] AS nvarchar(200))))) = LOWER(?)"
+        params.append(login_id.strip())
+    try:
+        with erp_connect(ERP_DB_USER, ERP_DB_PASSWORD) as conn:
+            cursor = conn.cursor()
+            cursor.execute(sql, params)
+            columns = [column[0] for column in cursor.description]
+            return [
+                {column: erp_json_value(value) for column, value in zip(columns, row)}
+                for row in cursor.fetchall()
+            ]
+    except ErpError:
+        raise
+    except Exception as exc:
+        raise ErpError(f"ERP users query failed: {exc}") from exc
+
+
+def verify_helios_password(login_id: str, password: str) -> str:
+    """Vraci ok | invalid | expired | no_access | unavailable."""
+    import pyodbc
+
+    try:
+        conn = erp_connect(login_id, password, timeout=10)
+        conn.close()
+        return "ok"
+    except pyodbc.Error as exc:
+        message = str(exc)
+        if "18487" in message or "18488" in message:
+            return "expired"
+        if "4060" in message:
+            return "no_access"
+        if "18456" in message or "28000" in message:
+            return "invalid"
+        print(f"[helios-login] SQL Server nedostupny: {message[:300]}")
+        return "unavailable"
+
+
+def client_ip_address() -> str:
+    forwarded = str(request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return (forwarded or request.remote_addr or "")[:64]
+
+
+def helios_login_blocked(login_key: str, client_ip: str) -> bool:
+    sql = """
+      WITH params AS (
+        SELECT now() - make_interval(mins => :'window'::int) AS since
+      ),
+      login_failures AS (
+        SELECT count(*) AS n
+        FROM travel.helios_login_attempt a, params
+        WHERE a.login_key = :'login'::citext
+          AND NOT a.success
+          AND a.attempted_at > GREATEST(params.since, COALESCE((
+            SELECT max(s.attempted_at) FROM travel.helios_login_attempt s
+            WHERE s.login_key = :'login'::citext AND s.success
+          ), params.since))
+      ),
+      ip_failures AS (
+        SELECT count(*) AS n
+        FROM travel.helios_login_attempt a, params
+        WHERE NULLIF(:'ip', '') IS NOT NULL
+          AND a.client_ip = :'ip'
+          AND NOT a.success
+          AND a.attempted_at > params.since
+      )
+      SELECT jsonb_build_object(
+        'blocked',
+        (SELECT n FROM login_failures) >= :'max_login'::int
+          OR (SELECT n FROM ip_failures) >= :'max_ip'::int
+      )::text;
+    """
+    result = run_psql_json(
+        sql,
+        {
+            "window": HELIOS_LOGIN_WINDOW_MINUTES,
+            "login": login_key,
+            "ip": client_ip,
+            "max_login": HELIOS_LOGIN_MAX_FAILURES,
+            "max_ip": HELIOS_LOGIN_MAX_IP_FAILURES,
+        },
+    ) or {}
+    return bool(result.get("blocked"))
+
+
+def record_helios_login_attempt(login_key: str, client_ip: str, success: bool, error_code: str = "") -> None:
+    sql = """
+      WITH inserted AS (
+        INSERT INTO travel.helios_login_attempt(login_key, client_ip, success, error_code)
+        VALUES (:'login'::citext, NULLIF(:'ip', ''), :'success'::boolean, NULLIF(:'error_code', ''))
+        RETURNING id
+      ),
+      cleaned AS (
+        DELETE FROM travel.helios_login_attempt
+        WHERE attempted_at < now() - interval '30 days'
+        RETURNING id
+      )
+      SELECT jsonb_build_object('id', (SELECT id FROM inserted))::text;
+    """
+    try:
+        run_psql_json(
+            sql,
+            {
+                "login": login_key,
+                "ip": client_ip,
+                "success": "true" if success else "false",
+                "error_code": error_code,
+            },
+        )
+    except DatabaseError as exc:
+        print(f"[helios-login] Nepodarilo se zapsat pokus o prihlaseni: {exc}")
+
+
+def helios_row_to_sync_item(row: dict) -> dict | None:
+    login_id = str(pick_erp_value(row, "LoginId") or "").strip()
+    personal_number = str(pick_erp_value(row, "Cislo") or "").strip()
+    if not login_id or not personal_number:
+        return None
+    profile = erp_employee_to_profile_payload(row, personal_number, {}, {})
+    email = str(pick_erp_value(row, "EmailPrac") or "").strip().lower()
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        email = ""
+    return {
+        "user_id": None,
+        "login": login_id,
+        "personal_number": personal_number,
+        "helios_employee_id": str(profile.get("helios_employee_id") or personal_number),
+        "display_name": profile.get("display_name") or login_id,
+        "email": email,
+        "phone": profile.get("phone") or "",
+        "address": profile.get("address") or "",
+        "organization_name": "",
+        "cost_center_code": profile.get("cost_center_code") or "",
+        "cost_center_name": profile.get("cost_center_name") or "",
+        "is_approver": is_truthy_erp(pick_erp_value(row, "Schvalovatel")),
+        "payload": row,
+    }
+
+
+def match_helios_sync_items(items: list[dict]) -> list[dict]:
+    """Prida k polozkam id existujiciho uzivatele aplikace (LoginId, osobni cislo, Helios ID, login)."""
+    sql = """
+      SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text
+      FROM (
+        SELECT
+          u.id::text AS id,
+          lower(u.login_name::text) AS login_name,
+          lower(u.helios_user_id) AS helios_user_id,
+          u.helios_personal_number,
+          ep.personal_number,
+          ep.helios_employee_id
+        FROM travel.app_user u
+        LEFT JOIN travel.employee_profile ep ON ep.user_id = u.id
+      ) t;
+    """
+    users = run_psql_json(sql) or []
+    by_helios_login = {u["helios_user_id"]: u["id"] for u in users if u.get("helios_user_id")}
+    by_personal = {}
+    for u in users:
+        for key in (u.get("helios_personal_number"), u.get("personal_number")):
+            if key:
+                by_personal.setdefault(str(key), u["id"])
+    by_employee_id = {str(u["helios_employee_id"]): u["id"] for u in users if u.get("helios_employee_id")}
+    by_login = {u["login_name"]: u["id"] for u in users if u.get("login_name")}
+
+    claimed: set[str] = set()
+    matched = []
+    for item in items:
+        user_id = (
+            by_helios_login.get(item["login"].lower())
+            or by_personal.get(item["personal_number"])
+            or by_employee_id.get(item["helios_employee_id"])
+            or by_login.get(item["login"].lower())
+        )
+        if user_id and user_id in claimed:
+            print(f"[helios-sync] Uzivatel {user_id} uz je sparovany, preskakuji LoginId {item['login']}")
+            continue
+        if user_id:
+            claimed.add(user_id)
+        matched.append({**item, "user_id": user_id})
+    return matched
+
+
+def sync_helios_users(rows: list[dict], full_sync: bool = False) -> dict:
+    items = [item for item in (helios_row_to_sync_item(row) for row in rows) if item]
+    seen_logins: set[str] = set()
+    unique_items = []
+    for item in items:
+        key = item["login"].lower()
+        if key in seen_logins:
+            continue
+        seen_logins.add(key)
+        unique_items.append(item)
+    items = match_helios_sync_items(unique_items)
+    deactivate = full_sync and len(items) >= HELIOS_USER_SYNC_MIN_ROWS
+
+    sql = """
+      WITH src AS (
+        SELECT *
+        FROM jsonb_to_recordset(:'items'::jsonb) AS s(
+          user_id uuid,
+          login text,
+          personal_number text,
+          helios_employee_id text,
+          display_name text,
+          email text,
+          phone text,
+          address text,
+          organization_name text,
+          cost_center_code text,
+          cost_center_name text,
+          is_approver boolean,
+          payload jsonb
+        )
+      ),
+      updated AS (
+        UPDATE travel.app_user u
+        SET helios_user_id = s.login,
+            helios_personal_number = s.personal_number,
+            helios_employee_id = s.helios_employee_id,
+            display_name = s.display_name,
+            email = COALESCE(NULLIF(s.email, '')::citext, u.email),
+            source_system = CASE
+              WHEN u.source_system = 'local' THEN 'mixed'::travel.user_source
+              ELSE u.source_system
+            END,
+            is_active = CASE WHEN u.sync_note = 'helios_left' THEN true ELSE u.is_active END,
+            sync_note = CASE WHEN u.sync_note = 'helios_left' THEN NULL ELSE u.sync_note END,
+            last_synced_at = now(),
+            updated_at = now()
+        FROM src s
+        WHERE s.user_id IS NOT NULL
+          AND u.id = s.user_id
+        RETURNING u.id, s.login
+      ),
+      inserted AS (
+        INSERT INTO travel.app_user(
+          login_name, email, display_name, is_active, source_system,
+          helios_user_id, helios_personal_number, helios_employee_id, last_synced_at
+        )
+        SELECT s.login::citext, NULLIF(s.email, '')::citext, s.display_name, true, 'helios',
+               s.login, s.personal_number, s.helios_employee_id, now()
+        FROM src s
+        WHERE s.user_id IS NULL
+        ON CONFLICT DO NOTHING
+        RETURNING id, helios_user_id AS login
+      ),
+      synced AS (
+        SELECT id, login FROM updated
+        UNION ALL
+        SELECT id, login FROM inserted
+      ),
+      profiles AS (
+        INSERT INTO travel.employee_profile(
+          user_id, personal_number, display_name, email, address, phone, organization_name,
+          cost_center_code, cost_center_name, helios_employee_id, helios_payload, last_synced_at, is_active
+        )
+        SELECT sy.id, s.personal_number, s.display_name, NULLIF(s.email, '')::citext,
+               NULLIF(s.address, ''), NULLIF(s.phone, ''), 'Oresi',
+               NULLIF(s.cost_center_code, ''), NULLIF(s.cost_center_name, ''),
+               NULLIF(s.helios_employee_id, ''), s.payload, now(), true
+        FROM synced sy
+        JOIN src s ON lower(s.login) = lower(sy.login)
+        ON CONFLICT (user_id) DO UPDATE
+        SET personal_number = EXCLUDED.personal_number,
+            display_name = EXCLUDED.display_name,
+            email = COALESCE(EXCLUDED.email, travel.employee_profile.email),
+            address = COALESCE(EXCLUDED.address, travel.employee_profile.address),
+            phone = COALESCE(EXCLUDED.phone, travel.employee_profile.phone),
+            organization_name = COALESCE(travel.employee_profile.organization_name, EXCLUDED.organization_name),
+            cost_center_code = EXCLUDED.cost_center_code,
+            cost_center_name = EXCLUDED.cost_center_name,
+            helios_employee_id = EXCLUDED.helios_employee_id,
+            helios_payload = EXCLUDED.helios_payload,
+            last_synced_at = now(),
+            is_active = true
+        RETURNING user_id
+      ),
+      roles_added AS (
+        INSERT INTO travel.user_role(user_id, role_id)
+        SELECT sy.id, r.id
+        FROM synced sy
+        JOIN src s ON lower(s.login) = lower(sy.login)
+        JOIN travel.role r ON r.code = 'employee' OR (r.code = 'approver' AND s.is_approver)
+        ON CONFLICT DO NOTHING
+        RETURNING user_id
+      ),
+      deactivated AS (
+        UPDATE travel.app_user u
+        SET is_active = false,
+            sync_note = 'helios_left',
+            updated_at = now()
+        WHERE :'deactivate' = 'true'
+          AND u.source_system = 'helios'
+          AND u.is_active
+          AND u.helios_user_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM src s WHERE lower(s.login) = lower(u.helios_user_id))
+          AND NOT EXISTS (SELECT 1 FROM src s WHERE s.user_id = u.id)
+        RETURNING u.id
+      ),
+      revoked AS (
+        UPDATE travel.auth_session
+        SET revoked_at = now()
+        WHERE user_id IN (SELECT id FROM deactivated)
+          AND revoked_at IS NULL
+        RETURNING id
+      )
+      SELECT jsonb_build_object(
+        'source', (SELECT count(*) FROM src),
+        'updated', (SELECT count(*) FROM updated),
+        'inserted', (SELECT count(*) FROM inserted),
+        'skipped', (SELECT count(*) FROM src) - (SELECT count(*) FROM synced),
+        'profiles', (SELECT count(*) FROM profiles),
+        'rolesAdded', (SELECT count(*) FROM roles_added),
+        'deactivated', (SELECT count(*) FROM deactivated),
+        'users', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id::text, 'login', login)) FROM synced), '[]'::jsonb)
+      )::text;
+    """
+    # items musi byt posledni: bind_sql nahrazuje postupne a data nesmi projit dalsim nahrazenim
+    result = run_psql_json(
+        sql,
+        {
+            "deactivate": "true" if deactivate else "false",
+            "items": json.dumps(items, ensure_ascii=False),
+        },
+    ) or {}
+    result["fullSync"] = full_sync
+    result["deactivationEnabled"] = deactivate
+    return result
+
+
+def run_full_helios_user_sync(trigger: str = "") -> dict:
+    rows = fetch_erp_users()
+    result = sync_helios_users(rows, full_sync=True)
+    summary = {k: v for k, v in result.items() if k != "users"}
+    print(f"[helios-sync] Uzivatele ({trigger or 'manual'}): {summary}", flush=True)
+    return summary
+
+
+def load_session_user(user_id: str) -> dict | None:
+    sql = """
+      SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
+      FROM (
+        SELECT
+          u.id::text AS user_id,
+          u.login_name::text AS login_name,
+          u.email::text AS email,
+          u.display_name,
+          u.is_active,
+          COALESCE(array_agg(r.code ORDER BY r.code) FILTER (WHERE r.code IS NOT NULL), ARRAY[]::text[]) AS roles
+        FROM travel.app_user u
+        LEFT JOIN travel.user_role ur ON ur.user_id = u.id
+        LEFT JOIN travel.role r ON r.id = ur.role_id
+        WHERE u.id = :'user_id'::uuid
+        GROUP BY u.id, u.login_name, u.email, u.display_name, u.is_active
+      ) t;
+    """
+    return run_psql_json(sql, {"user_id": user_id}) or None
+
+
+def helios_authenticate(login_name: str, password: str) -> tuple[dict | None, str, int]:
+    invalid = (None, "invalid_credentials", 401)
+    if not HELIOS_LOGIN_ENABLED or "@" in login_name or len(login_name) > 128:
+        return invalid
+
+    try:
+        rows = fetch_erp_users(login_name)
+    except ErpError as exc:
+        print(f"[helios-login] Pohled uzivatelu nedostupny: {exc}")
+        return None, "helios_unavailable", 503
+    if len(rows) != 1:
+        # LoginId neni v pohledu (nebo neni jednoznacne) - na SQL Server se vubec nezkousime pripojit
+        return invalid
+
+    row = rows[0]
+    login_id = str(pick_erp_value(row, "LoginId") or "").strip()
+    client_ip = client_ip_address()
+    if helios_login_blocked(login_id, client_ip):
+        return None, "too_many_attempts", 429
+
+    status = verify_helios_password(login_id, password)
+    record_helios_login_attempt(login_id, client_ip, status == "ok", "" if status == "ok" else status)
+    if status == "invalid":
+        return invalid
+    if status == "expired":
+        return None, "helios_password_expired", 401
+    if status == "no_access":
+        return None, "helios_no_access", 403
+    if status != "ok":
+        return None, "helios_unavailable", 503
+
+    result = sync_helios_users([row], full_sync=False)
+    synced = result.get("users") or []
+    if not synced:
+        print(f"[helios-login] LoginId {login_id} se nepodarilo sparovat ani zalozit: {result}")
+        return None, "helios_user_conflict", 409
+    user_id = synced[0]["id"]
+
+    user = load_session_user(user_id)
+    if not user or not user.get("is_active"):
+        return None, "account_disabled", 403
+    user.pop("is_active", None)
+
+    personal_number = str(pick_erp_value(row, "Cislo") or "").strip()
+    try:
+        vehicle_payloads = [
+            vehicle
+            for vehicle in (
+                erp_vehicle_to_payload(vehicle_row, personal_number, index)
+                for index, vehicle_row in enumerate(fetch_erp_vehicles(personal_number) or [])
+            )
+            if vehicle
+        ]
+        save_erp_vehicles(user_id, vehicle_payloads)
+    except Exception as exc:
+        print(f"[helios-login] Vozidla pro {login_id} se nepodarilo nacist: {exc}")
+
+    return user, "", 200
+
+
+@app.post("/api/admin/users/helios-sync")
+@require_role("admin")
+def admin_helios_user_sync():
+    try:
+        return jsonify({"sync": run_full_helios_user_sync("admin")})
+    except ErpError as exc:
+        return jsonify({"error": "helios_unavailable", "message": str(exc)}), 503
+
+
+def start_helios_user_sync_thread() -> None:
+    if HELIOS_USER_SYNC_INTERVAL_HOURS <= 0 or not HELIOS_LOGIN_ENABLED:
+        return
+    import threading
+    import time
+
+    def loop():
+        time.sleep(60)
+        while True:
+            try:
+                run_full_helios_user_sync("scheduled")
+            except Exception as exc:
+                print(f"[helios-sync] Synchronizace uzivatelu selhala: {exc}")
+            time.sleep(HELIOS_USER_SYNC_INTERVAL_HOURS * 3600)
+
+    threading.Thread(target=loop, name="helios-user-sync", daemon=True).start()
+
+
 if __name__ == "__main__":
     # Migrace: přidá nové sloupce pro jednotlivá jídla zdarma (pokud ještě neexistují).
     # Pokud aplikační uživatel nemá DDL oprávnění, migrace se přeskočí — spusť ručně jako postgres.
@@ -8307,268 +8802,10 @@ if __name__ == "__main__":
         seed_sample_orders()
     except Exception as exc:
         print(f"[startup] seed_sample_orders failed: {exc}")
+    start_helios_user_sync_thread()
     app.run(
         host=APP_HOST,
         port=APP_PORT,
         debug=os.environ.get("TRAVEL_DEBUG") == "1",
         use_reloader=False,
     )
-
-# --- ERP fallback: use pyodbc when sqlcmd is missing (same approach as FakturaBotAI) ---
-def run_sqlcmd_json(sql: str, variables: dict[str, object] | None = None):
-    if not all((ERP_DB_SERVER, ERP_DB_NAME, ERP_DB_USER, ERP_DB_PASSWORD)):
-        raise ErpError("ERP database connection is not configured.")
-
-    rendered_sql = bind_mssql(sql, variables or {})
-
-    sqlcmd_path = Path(SQLCMD)
-    if sqlcmd_path.exists():
-        command = [
-            SQLCMD,
-            "-S", ERP_DB_SERVER,
-            "-d", ERP_DB_NAME,
-            "-U", ERP_DB_USER,
-            "-P", ERP_DB_PASSWORD,
-            "-b", "-r", "1", "-w", "65535", "-y", "0", "-Y", "0",
-        ]
-        if ERP_DB_ENCRYPT:
-            command.append("-N")
-        result = subprocess.run(command + ["-Q", rendered_sql], capture_output=True, text=False, timeout=30)
-        stdout = decode_command_output(result.stdout)
-        stderr = decode_command_output(result.stderr)
-        if result.returncode != 0:
-            raise ErpError(stderr.strip() or "ERP database command failed.")
-        raw_output = "".join(line.rstrip() for line in stdout.splitlines() if line.strip()).strip()
-        starts = [i for i in (raw_output.find("{"), raw_output.find("[")) if i >= 0]
-        if starts:
-            start = min(starts)
-            end = max(raw_output.rfind("}"), raw_output.rfind("]"))
-            output = raw_output[start:end + 1]
-        else:
-            output = raw_output
-        if not output:
-            return None
-        return json.loads(output)
-
-    pyodbc_error = None
-    try:
-        import pyodbc
-        conn_str = (
-            "DRIVER={SQL Server};"
-            f"SERVER={ERP_DB_SERVER};"
-            f"DATABASE={ERP_DB_NAME};"
-            f"UID={ERP_DB_USER};"
-            f"PWD={ERP_DB_PASSWORD};"
-        )
-        with pyodbc.connect(conn_str, timeout=15) as conn:
-            cursor = conn.cursor()
-            cursor.execute(rendered_sql)
-            row = cursor.fetchone()
-    except Exception as exc:
-        pyodbc_error = exc
-        row = None
-
-    if pyodbc_error is not None:
-        try:
-            import pymssql
-            with pymssql.connect(
-                server=ERP_DB_SERVER,
-                user=ERP_DB_USER,
-                password=ERP_DB_PASSWORD,
-                database=ERP_DB_NAME,
-                login_timeout=15,
-                timeout=30,
-            ) as conn:
-                with conn.cursor() as cursor:
-                    cursor.execute("SET TEXTSIZE 2147483647; " + rendered_sql)
-                    row = cursor.fetchone()
-        except Exception as pymssql_exc:
-            raise ErpError(
-                f"ERP query failed via pyodbc ({pyodbc_error}) and pymssql ({pymssql_exc})"
-            ) from pymssql_exc
-
-    if not row:
-        return None
-    output = row[0] if len(row) else None
-    if not output:
-        return None
-    return json.loads(str(output))
-
-
-
-
-
-
-def run_sqlcmd_json(sql: str, variables: dict[str, object] | None = None):
-    if not all((ERP_DB_SERVER, ERP_DB_NAME, ERP_DB_USER, ERP_DB_PASSWORD)):
-        raise ErpError("ERP database connection is not configured.")
-
-    rendered_sql = bind_mssql(sql, variables or {})
-
-    try:
-        import pyodbc
-        conn_str = (
-            "DRIVER={SQL Server};"
-            f"SERVER={ERP_DB_SERVER};"
-            f"DATABASE={ERP_DB_NAME};"
-            f"UID={ERP_DB_USER};"
-            f"PWD={ERP_DB_PASSWORD};"
-        )
-        with pyodbc.connect(conn_str, timeout=15) as conn:
-            cursor = conn.cursor()
-            cursor.execute("SET TEXTSIZE 2147483647; " + rendered_sql)
-            row = cursor.fetchone()
-    except Exception as exc:
-        raise ErpError(f"ERP pyodbc query failed: {exc}") from exc
-
-    if not row:
-        return None
-    output = row[0] if len(row) else None
-    if not output:
-        return None
-    return json.loads(str(output))
-
-
-
-
-
-# ==== SMTP email hooks (submit + approval decision) ====
-if "_EMAIL_HOOKS_INSTALLED" not in globals():
-    _EMAIL_HOOKS_INSTALLED = True
-
-    def _send_app_email(to_email: str, subject: str, body: str) -> tuple[bool, str]:
-        if not to_email:
-            return False, "missing_recipient"
-        if not SMTP_HOST:
-            return False, "smtp_not_configured"
-        try:
-            msg = EmailMessage()
-            msg["Subject"] = subject
-            msg["From"] = SMTP_FROM
-            msg["To"] = to_email
-            msg.set_content(body)
-            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
-                if SMTP_TLS:
-                    smtp.starttls()
-                if SMTP_USER:
-                    smtp.login(SMTP_USER, SMTP_PASSWORD)
-                smtp.send_message(msg)
-            return True, ""
-        except Exception as exc:
-            return False, str(exc)
-
-    def _get_user_contact(user_id: str) -> dict:
-        sql = """
-          SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
-          FROM (
-            SELECT id::text AS id, login_name::text AS login_name, email::text AS email, display_name, email_salutation
-            FROM travel.app_user
-            WHERE id = :'user_id'::uuid
-            LIMIT 1
-          ) t;
-        """
-        return run_psql_json(sql, {"user_id": user_id}) or {}
-
-    def _get_order_owner_contact(travel_order_id: str) -> dict:
-        sql = """
-          SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
-          FROM (
-            SELECT o.id::text AS travel_order_id, o.order_no, u.id::text AS user_id, u.email::text AS email, u.display_name, u.email_salutation
-            FROM travel.travel_order o
-            JOIN travel.app_user u ON u.id = o.owner_user_id
-            WHERE o.id = :'travel_order_id'::uuid
-            LIMIT 1
-          ) t;
-        """
-        return run_psql_json(sql, {"travel_order_id": travel_order_id}) or {}
-
-    def _app_base_url() -> str:
-        base = (APP_BASE_URL or "").strip().rstrip("/")
-        return base or request.url_root.rstrip("/")
-
-    # wrap submit endpoint
-    _orig_submit = app.view_functions.get("submit_travel_order")
-    if _orig_submit:
-        def _submit_with_email(*args, **kwargs):
-            response = _orig_submit(*args, **kwargs)
-            try:
-                data = response.get_json(silent=True) if hasattr(response, "get_json") else None
-                sub = (data or {}).get("submission") or {}
-                approver_id = str(sub.get("approver_user_id") or "").strip()
-                order_payload = request.get_json(silent=True) or {}
-                order_no = str(((order_payload.get("order") or {}).get("number")) or sub.get("order_no") or "").strip()
-                requester_name = (request.current_user or {}).get("display_name") or (request.current_user or {}).get("login_name") or "Uzivatel"
-
-                if approver_id:
-                    approver = _get_user_contact(approver_id)
-                    to_email = str(approver.get("email") or "").strip()
-                    approver_name = approver.get("display_name") or approver.get("login_name") or "Schvalovatel"
-                    if to_email:
-                        subject = f"cestovní příkaz ke schváleni: {order_no}"
-                        body = (
-                            f"{email_greeting(approver)}\n\n"
-                            f"cestovní příkaz {order_no} čeká na vaše schválení.\n"
-                            f"Zadal: {requester_name}\n\n"
-                            f"Otevřít aplikaci: {_app_base_url()}/approvals\n"
-                        )
-                        sent, err = _send_app_email(to_email, subject, body)
-                        if isinstance(sub, dict):
-                            sub["emailApprovalRequestedSent"] = sent
-                            if err and EMAIL_DEV_MODE:
-                                sub["emailApprovalRequestedError"] = err
-                            if isinstance(data, dict):
-                                data["submission"] = sub
-                                response = jsonify(data)
-            except Exception:
-                pass
-            return response
-
-        app.view_functions["submit_travel_order"] = _submit_with_email
-
-    # wrap approval decision endpoint
-    _orig_decision = app.view_functions.get("approval_decision")
-    if _orig_decision:
-        def _decision_with_email(*args, **kwargs):
-            req_payload = request.get_json(silent=True) or {}
-            action = str(req_payload.get("action") or "").strip()
-
-            response = _orig_decision(*args, **kwargs)
-
-            try:
-                data = response.get_json(silent=True) if hasattr(response, "get_json") else None
-                decision = (data or {}).get("decision") or {}
-                order_id = str(decision.get("travel_order_id") or "").strip()
-                order_no = str(decision.get("order_no") or "").strip()
-
-                if order_id and action in {"approved", "returned", "rejected"}:
-                    owner = _get_order_owner_contact(order_id)
-                    to_email = str(owner.get("email") or "").strip()
-                    owner_name = owner.get("display_name") or "Uzivatel"
-
-                    if to_email:
-                        action_map = {
-                            "approved": "schválen",
-                            "returned": "vrácen k doplnění",
-                            "rejected": "zamítnut",
-                        }
-                        subject = f"Rozhodnutí o cestovním příkazu: {order_no}"
-                        body = (
-                            f"{email_greeting(owner)}\n\n"
-                            f"vas cestovní příkaz {order_no} byl: {action_map.get(action, action)}.\n\n"
-                            f"Otevřít aplikaci: {_app_base_url()}/\n"
-                        )
-                        sent, err = _send_app_email(to_email, subject, body)
-                        if isinstance(decision, dict):
-                            decision["emailDecisionSent"] = sent
-                            if err and EMAIL_DEV_MODE:
-                                decision["emailDecisionError"] = err
-                            if isinstance(data, dict):
-                                data["decision"] = decision
-                                response = jsonify(data)
-            except Exception:
-                pass
-            return response
-
-        app.view_functions["approval_decision"] = _decision_with_email
-# ==== end SMTP email hooks ====
-
