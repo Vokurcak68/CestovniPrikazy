@@ -3708,3 +3708,27 @@ body[data-app-mode]:not([data-app-mode="orders"]) .sidebar .filters {
     width: 100%;
   }
 }
+
+/* Stav prubezneho ukladani konceptu v hlavicce prikazu */
+.draft-save-status {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--oresi-gray);
+}
+
+.draft-save-status:empty {
+  display: none;
+}
+
+.draft-save-status.is-saved {
+  color: var(--ok);
+}
+
+.draft-save-status.is-saved::before {
+  content: "✓ ";
+}
+
+.draft-save-status.is-error {
+  color: var(--oresi-red);
+  font-weight: 700;
+}

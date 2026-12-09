@@ -97,6 +97,11 @@ const TABS = [
 const API_ENABLED = location.protocol !== "file:";
 const AUTH_TOKEN_KEY = "travelOrders.authToken";
 const draftSyncTimers = new Map();
+const DRAFT_BACKUP_PREFIX = "travelOrders.draftBackup.";
+const draftSaveStatus = new Map();
+const draftInFlight = new Set();
+const draftRerun = new Set();
+const draftRetryTimers = new Map();
 
 let state = loadState();
 let activeTab = "trip";
@@ -254,6 +259,7 @@ async function startApp() {
   await applyTripDateRates(getSelectedOrder());
   await loadForeignTravelReference(todayString());
   await refreshOwnedOrderStatuses();
+  restoreDraftBackups();
 
   const removedOthers = removeOtherUsersOrders();
   const ownershipChanged = claimLegacyOrdersForCurrentUser();
@@ -2879,6 +2885,9 @@ async function refreshOwnedOrderStatuses() {
         stampOrderOwner(order);
         state.orders.unshift(order);
         changed = true;
+      } else if (hasUnsavedDraft(order)) {
+        // Lokalni zmeny jeste nejsou na serveru: serverova (starsi) verze je neprepise.
+        return;
       } else {
         // Update existing draft with server data
         // Smart merge for attachments to preserve local dataUrl
@@ -2939,16 +2948,114 @@ async function refreshOwnedOrdersAndRender() {
   if (changed) render();
 }
 
+// ===== Prubezne ukladani konceptu =====
+// Kazda zmena se hned zalohuje v tomto zarizeni (localStorage) a za 0,7 s odesle na server.
+// Pri chybe se ukladani opakuje (5 s, 10 s, 20 s ... max 60 s) a po obnoveni pripojeni hned.
+// Neulozena zaloha se po nacteni aplikace obnovi.
+
+function draftBackupKey() {
+  return DRAFT_BACKUP_PREFIX + (currentUser?.user_id || "anonymous");
+}
+
+function readDraftBackups() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(draftBackupKey()) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDraftBackups(map) {
+  try {
+    if (Object.keys(map).length) localStorage.setItem(draftBackupKey(), JSON.stringify(map));
+    else localStorage.removeItem(draftBackupKey());
+  } catch {
+    // plne nebo zakazane uloziste: zaloha v zarizeni neni, ukladani na server bezi dal
+  }
+}
+
+function draftBackupCopy(order) {
+  const copy = JSON.parse(JSON.stringify(order));
+  // velke prilohy do zalohy nedavat (limit uloziste), metadata zustanou
+  copy.attachments = (copy.attachments || []).map((item) =>
+    item && typeof item.dataUrl === "string" && item.dataUrl.length > 150000 ? { ...item, dataUrl: "" } : item);
+  return copy;
+}
+
+function backupDraftLocally(order) {
+  try {
+    const map = readDraftBackups();
+    map[order.id] = { savedAt: new Date().toISOString(), order: draftBackupCopy(order) };
+    writeDraftBackups(map);
+  } catch {
+    // zaloha je jen pojistka
+  }
+}
+
+function clearDraftBackup(order, notNewerThan = "") {
+  const map = readDraftBackups();
+  const entry = map[order.id];
+  if (!entry) return;
+  if (notNewerThan && entry.savedAt > notNewerThan) return;
+  delete map[order.id];
+  writeDraftBackups(map);
+}
+
+function hasUnsavedDraft(order) {
+  const current = draftSaveStatus.get(order?.id)?.state;
+  return current === "pending" || current === "saving" || current === "error";
+}
+
+function draftStatusInfo(order) {
+  const info = draftSaveStatus.get(order?.id);
+  if (!info || !order || order.status !== "draft") return { text: "", kind: "" };
+  if (info.state === "pending") return { text: "Změny čekají na uložení…", kind: "pending" };
+  if (info.state === "saving") return { text: "Ukládám…", kind: "pending" };
+  if (info.state === "error") return { text: "Neuloženo – bez spojení. Zkusím to znovu, změny jsou uložené v tomto zařízení.", kind: "error" };
+  if (info.state === "saved" && info.at) {
+    const time = info.at.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" });
+    return { text: `Uloženo ${time}`, kind: "saved" };
+  }
+  return { text: "", kind: "" };
+}
+
+function draftStatusMarkup(order) {
+  if (!order || order.status !== "draft" || !ownsOrder(order)) return "";
+  const info = draftStatusInfo(order);
+  return `<span class="draft-save-status ${info.kind ? `is-${info.kind}` : ""}" data-draft-save-status role="status" aria-live="polite">${escapeHtml(info.text)}</span>`;
+}
+
+function updateDraftStatusUi(order) {
+  if (!order || getSelectedOrder()?.id !== order.id) return;
+  const element = document.querySelector("[data-draft-save-status]");
+  if (!element) return;
+  const info = draftStatusInfo(order);
+  element.textContent = info.text;
+  element.className = `draft-save-status ${info.kind ? `is-${info.kind}` : ""}`;
+}
+
+function setDraftStatus(order, nextState, extra = {}) {
+  draftSaveStatus.set(order.id, { ...(draftSaveStatus.get(order.id) || {}), state: nextState, ...extra });
+  updateDraftStatusUi(order);
+}
+
 function queueDraftSync(order, immediate = false) {
   if (!API_ENABLED || !currentUser || !order) return;
   if (order.status !== "draft" || !ownsOrder(order)) return;
+  backupDraftLocally(order);
+  setDraftStatus(order, "pending");
   if (draftSyncTimers.has(order.id)) {
     clearTimeout(draftSyncTimers.get(order.id));
     draftSyncTimers.delete(order.id);
   }
-  const run = async () => {
+  if (draftRetryTimers.has(order.id)) {
+    clearTimeout(draftRetryTimers.get(order.id));
+    draftRetryTimers.delete(order.id);
+  }
+  const run = () => {
     draftSyncTimers.delete(order.id);
-    await syncDraftToServer(order);
+    runDraftSync(order);
   };
   if (immediate) {
     run();
@@ -2957,6 +3064,104 @@ function queueDraftSync(order, immediate = false) {
   const timer = window.setTimeout(run, 700);
   draftSyncTimers.set(order.id, timer);
 }
+
+async function runDraftSync(order) {
+  if (draftInFlight.has(order.id)) {
+    draftRerun.add(order.id);
+    return;
+  }
+  draftInFlight.add(order.id);
+  const startedAt = new Date().toISOString();
+  setDraftStatus(order, "saving");
+  const ok = await syncDraftToServer(order);
+  draftInFlight.delete(order.id);
+  if (draftRerun.delete(order.id)) {
+    runDraftSync(order);
+    return;
+  }
+  if (ok) {
+    setDraftStatus(order, "saved", { at: new Date(), attempts: 0 });
+    clearDraftBackup(order, startedAt);
+    return;
+  }
+  if (order.status !== "draft") {
+    draftSaveStatus.delete(order.id);
+    return;
+  }
+  const attempts = (draftSaveStatus.get(order.id)?.attempts || 0) + 1;
+  setDraftStatus(order, "error", { attempts });
+  const delay = Math.min(60000, 5000 * 2 ** (attempts - 1));
+  draftRetryTimers.set(order.id, window.setTimeout(() => {
+    draftRetryTimers.delete(order.id);
+    runDraftSync(order);
+  }, delay));
+}
+
+function retryFailedDraftSyncs() {
+  state.orders.forEach((order) => {
+    if (draftSaveStatus.get(order.id)?.state === "error") runDraftSync(order);
+  });
+}
+
+function flushPendingDraftSyncs() {
+  draftSyncTimers.forEach((timer, orderId) => {
+    clearTimeout(timer);
+    draftSyncTimers.delete(orderId);
+    const order = state.orders.find((item) => item.id === orderId);
+    if (order) runDraftSync(order);
+  });
+}
+
+function restoreDraftBackups() {
+  if (!API_ENABLED || !currentUser) return;
+  const map = readDraftBackups();
+  const toSync = [];
+  Object.entries(map).forEach(([id, entry]) => {
+    const backup = entry?.order;
+    if (!backup) {
+      delete map[id];
+      return;
+    }
+    const existing = state.orders.find((item) => item.id === id)
+      || (backup.serverId ? state.orders.find((item) => item.serverId === backup.serverId) : null);
+    if (existing) {
+      const newer = new Date(entry.savedAt) > new Date(existing.updatedAt || 0);
+      if (existing.status !== "draft" || !newer) {
+        delete map[id];
+        return;
+      }
+      Object.assign(existing, {
+        ...backup,
+        id: existing.id,
+        serverId: existing.serverId || backup.serverId || "",
+        status: existing.status,
+        attachments: existing.attachments?.length ? existing.attachments : backup.attachments,
+        updatedAt: entry.savedAt,
+      });
+      delete map[id];
+      toSync.push(existing);
+    } else if (!backup.serverId && backup.status === "draft") {
+      state.orders.unshift(backup);
+      toSync.push(backup);
+    } else {
+      // koncept uz na serveru neni (smazany nebo odeslany jinde) - zalohu zahodit
+      delete map[id];
+    }
+  });
+  writeDraftBackups(map);
+  toSync.forEach((order) => queueDraftSync(order, true));
+  if (toSync.length) {
+    showToast(toSync.length === 1
+      ? "Obnovila jsem neuložený koncept z tohoto zařízení a ukládám ho na server."
+      : `Obnovila jsem ${toSync.length} neuložené koncepty z tohoto zařízení a ukládám je na server.`, "info", 8000);
+  }
+}
+
+window.addEventListener("online", retryFailedDraftSyncs);
+window.addEventListener("pagehide", flushPendingDraftSyncs);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) flushPendingDraftSyncs();
+});
 
 async function syncDraftToServer(order) {
   if (!API_ENABLED || !currentUser || !order || order.status !== "draft") return false;
@@ -3889,6 +4094,7 @@ function renderForm(options = {}) {
           <div class="header-meta">
             ${orderStatusPill(order)}
             <span>Aktualizováno ${formatDateTime(order.updatedAt)}</span>
+            ${draftStatusMarkup(order)}
             <span>${escapeHtml(order.employee.name || "Bez zaměstnance")}</span>
             ${requestInfo}
           </div>
