@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS travel.helios_login_attempt (
 CREATE INDEX IF NOT EXISTS ix_helios_login_attempt_login ON travel.helios_login_attempt (login_key, attempted_at DESC);
 CREATE INDEX IF NOT EXISTS ix_helios_login_attempt_ip ON travel.helios_login_attempt (client_ip, attempted_at DESC);
 
-GRANT SELECT, INSERT, DELETE ON travel.helios_login_attempt TO travel_orders_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON travel.helios_login_attempt TO travel_orders_app;
 GRANT USAGE, SELECT ON SEQUENCE travel.helios_login_attempt_id_seq TO travel_orders_app;
 
 -- Lokální přihlášení e-mailem jen pokud e-mail patří jedinému uživateli.

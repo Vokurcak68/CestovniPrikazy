@@ -469,6 +469,8 @@ function enforceAppModeAccess() {
 }
 
 function resetSessionScopedState() {
+  Object.keys(transportLimitCache).forEach((key) => delete transportLimitCache[key]);
+  transportLimitLoading.clear();
   adminState = {
     users: [],
     options: { roles: [], approvers: [] },
@@ -856,11 +858,14 @@ function showLogin(error = "", message = "") {
 function loginErrorMessage(code) {
   if (code === "too_many_attempts") return "Příliš mnoho neúspěšných pokusů. Zkus to znovu za 15 minut.";
   if (code === "helios_password_expired") return "Heslo do Heliosu vypršelo nebo je potřeba ho změnit. Změň si ho v Heliosu a přihlas se znovu.";
+  if (code === "helios_login_locked") return "Účet v Heliosu je zamčený po opakovaných chybných pokusech. Obrať se na správce Heliosu.";
   if (code === "helios_no_access") return "Tvůj účet v Heliosu nemá přístup do databáze. Obrať se na správce Heliosu.";
   if (code === "helios_unavailable") return "Ověření přes Helios je teď nedostupné. Zkus to za chvíli znovu.";
   if (code === "account_disabled") return "Účet je v aplikaci vypnutý. Obrať se na správce aplikace.";
-  if (code === "helios_user_conflict") return "Účet z Heliosu se nepodařilo spárovat s uživatelem aplikace. Obrať se na správce aplikace.";
-  return "Neplatné jméno nebo heslo.";
+  if (code === "helios_user_conflict") return "Účet z Heliosu se nepodařilo spárovat s uživatelem aplikace. Zkus to za chvíli znovu, a když to nepomůže, obrať se na správce aplikace.";
+  if (code === "invalid_credentials") return "Neplatné jméno nebo heslo.";
+  if (code === "missing_credentials") return "Vyplň jméno i heslo.";
+  return "Přihlášení se teď nepodařilo kvůli chybě serveru. Zkus to za chvíli znovu.";
 }
 
 function showRegister(error = "", message = "") {
@@ -1368,7 +1373,11 @@ function renderRequests() {
   const draft = requestState.draft && (requestState.draft.id || null) === (requestState.selectedId || null)
     ? requestState.draft
     : null;
-  const selected = draft || getSelectedRequest() || createEmptyRequest();
+  // Koncept z formulare nese jen editovatelna pole; stav, cislo a limit dopravneho bereme z ulozene zadosti.
+  const stored = getSelectedRequest() || createEmptyRequest();
+  const selected = draft
+    ? { ...stored, ...Object.fromEntries(Object.entries(draft).filter(([, value]) => value !== undefined)) }
+    : stored;
   const approvers = orderApproverOptions();
   const selectedApproverId = selected.approverUserId || defaultOrderApprover()?.id || "";
 
@@ -3560,14 +3569,13 @@ async function decideTravelRequest(action, requestId) {
   let maxTransportAmount = null;
   if (action === "approved") {
     const field = els.form.querySelector(`[data-max-transport-for="${CSS.escape(requestId)}"]`);
-    const raw = String(field?.value || "").trim().replace(/\s/g, "").replace(",", ".");
-    if (raw === "" || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
-      approvalState.message = "Před schválením vyplň maximální výši dopravného (0 nebo více Kč).";
-      showToast(approvalState.message, "error", 6000);
-      renderApprovals();
-      const again = els.form.querySelector(`[data-max-transport-for="${CSS.escape(requestId)}"]`);
-      again?.closest("label")?.classList.add("field-invalid");
-      again?.focus();
+    const raw = String(field?.value || "").trim().replace(/[\s ]/g, "").replace(/(kč|czk)$/i, "").replace(",", ".");
+    if (raw === "" || !/^\d+(\.\d{1,2})?$/.test(raw)) {
+      // Jen zvyraznit pole - neprekreslovat, aby nezmizely castky rozepsane u ostatnich zadosti.
+      showToast("Před schválením vyplň maximální výši dopravného, např. 2000 nebo 1 500,50 Kč.", "error", 6000);
+      field?.closest("label")?.classList.add("field-invalid");
+      field?.addEventListener("input", () => field.closest("label")?.classList.remove("field-invalid"), { once: true });
+      field?.focus();
       return;
     }
     maxTransportAmount = Number(raw);
@@ -3590,8 +3598,15 @@ async function decideTravelRequest(action, requestId) {
   } else {
     approvalState.message = action === "approved" ? "Žádost byla schválena." : "Žádost byla zamítnuta.";
   }
+  const typedLimits = {};
+  els.form.querySelectorAll("[data-max-transport-for]").forEach((input) => {
+    if (input.value) typedLimits[input.dataset.maxTransportFor] = input.value;
+  });
   await loadApprovalData();
   renderApprovals();
+  els.form.querySelectorAll("[data-max-transport-for]").forEach((input) => {
+    if (typedLimits[input.dataset.maxTransportFor]) input.value = typedLimits[input.dataset.maxTransportFor];
+  });
 }
 
 function travelRequestDecisionError(code = "") {
@@ -3796,7 +3811,7 @@ function transportLimitContent(limitInfo, calc) {
   const over = transport - limit;
   return `
     <div>
-      <span class="transport-limit-label">Maximální dopravné ze žádosti ${escapeHtml(limitInfo.requestNo || "")}</span>
+      <span class="transport-limit-label">Maximální dopravné ze žádosti <span class="no-wrap">${escapeHtml(limitInfo.requestNo || "")}</span></span>
       <strong>${escapeHtml(formatCurrency(limit))}</strong>
       <span>Schválil(a) ${escapeHtml(limitInfo.approverName || "schvalovatel")}${limitInfo.approvedAt ? ` · ${escapeHtml(formatDateTime(limitInfo.approvedAt))}` : ""}</span>
     </div>
@@ -5535,10 +5550,10 @@ function pendingRequestCard(item) {
         <p>${escapeHtml(item.ownerName || "Neznámý žadatel")} · ${escapeHtml(item.destination || "Bez místa")}</p>
         <p>${escapeHtml(formatDateTime(item.startAt || ""))} - ${escapeHtml(formatDateTime(item.endAt || ""))}</p>
       </div>
-      <div class="approval-actions">
+      <div class="approval-actions request-decision-actions">
         <label class="max-transport-field">
           <span>Max. dopravné (Kč)</span>
-          <input type="number" min="0" step="1" inputmode="decimal" placeholder="např. 2000" data-max-transport-for="${escapeHtml(item.id)}" />
+          <input type="text" inputmode="decimal" autocomplete="off" placeholder="např. 2 000" data-max-transport-for="${escapeHtml(item.id)}" />
         </label>
         <button type="button" class="primary-btn" data-travel-request-action="approved" data-travel-request-id="${escapeHtml(item.id)}">Schválit</button>
         <button type="button" class="status-btn danger" data-travel-request-action="rejected" data-travel-request-id="${escapeHtml(item.id)}">Zamítnout</button>

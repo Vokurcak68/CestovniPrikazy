@@ -5,6 +5,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import math
 import os
 import re
 import secrets
@@ -642,8 +643,14 @@ def login():
     return jsonify({"token": token, "expires_at": session["expires_at"], "user": user})
 
 
+ALLOW_SELF_REGISTRATION = os.environ.get("ALLOW_SELF_REGISTRATION", "false").lower() in {"1", "true", "yes"}
+
+
 @app.post("/api/auth/register")
 def register():
+    # Ucty se zakladaji z Heliosu nebo spravcem; samoregistrace jen po vyslovnem zapnuti.
+    if not ALLOW_SELF_REGISTRATION:
+        return jsonify({"error": "registration_disabled"}), 403
     payload = request.get_json(silent=True) or {}
     email = str(payload.get("email") or "").strip().lower()
     display_name = str(payload.get("display_name") or "").strip()
@@ -1046,6 +1053,12 @@ def my_profile():
 def save_my_profile():
     payload = request.get_json(silent=True) or {}
     user_id = request.current_user["user_id"]
+    if not has_role(request.current_user, "admin"):
+        # Osobni cislo urcuje vazbu na Helios; bezny uzivatel si ho nesmi zmenit na cizi.
+        payload["personal_number"] = str(get_user_profile(user_id).get("personal_number") or "")
+        # Stejne tak Helios ID (podle nej se paruje); prazdna hodnota = ponechat stavajici.
+        payload.pop("heliosEmployeeId", None)
+        payload["helios_employee_id"] = ""
     saved = save_profile_payload(user_id, request.current_user, payload)
     if saved.get("error"):
         return jsonify({"error": saved["error"]}), saved.get("status", 400)
@@ -1250,6 +1263,9 @@ def sync_my_profile_from_erp():
     payload = request.get_json(silent=True) or {}
     user_id = request.current_user["user_id"]
     personal_number = str(payload.get("personal_number") or "").strip()
+    if not has_role(request.current_user, "admin"):
+        # Bezny uzivatel synchronizuje jen sve vlastni osobni cislo (nastavi ho Helios nebo spravce).
+        personal_number = ""
     current_profile = None
     if not personal_number:
         current_profile = get_user_profile(user_id)
@@ -1805,7 +1821,7 @@ def travel_request_decision(travel_request_id):
             max_transport_value = float(raw_max_transport)
         except ValueError:
             return jsonify({"error": "missing_max_transport"}), 400
-        if max_transport_value < 0 or max_transport_value > 9_999_999:
+        if not math.isfinite(max_transport_value) or max_transport_value < 0 or max_transport_value > 9_999_999:
             return jsonify({"error": "invalid_max_transport"}), 400
         max_transport = f"{max_transport_value:.2f}"
 
@@ -4672,9 +4688,13 @@ def save_admin_user(payload: dict):
         SELECT id FROM inserted_user
       ),
       removed_roles AS (
-        DELETE FROM travel.user_role
-        WHERE user_id = (SELECT id FROM saved_user)
-        RETURNING user_id
+        -- maze jen odskrtnute role; ponechane role si drzi puvod (assigned_by NULL = z Heliosu)
+        DELETE FROM travel.user_role ur
+        USING travel.role r
+        WHERE ur.user_id = (SELECT id FROM saved_user)
+          AND r.id = ur.role_id
+          AND r.code NOT IN (SELECT jsonb_array_elements_text(:'roles'::jsonb))
+        RETURNING ur.user_id
       ),
       added_roles AS (
         INSERT INTO travel.user_role(user_id, role_id, assigned_by)
@@ -4955,10 +4975,21 @@ def submit_travel_order():
     request_check_sql = """
       SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text
       FROM (
-        SELECT id::text AS id, owner_user_id::text
-        FROM travel.travel_request
-        WHERE id = :'request_id'::uuid
-          AND status = 'approved'
+        SELECT r.id::text AS id, r.owner_user_id::text
+        FROM travel.travel_request r
+        WHERE r.id = :'request_id'::uuid
+          AND r.status = 'approved'
+          -- zadost musi patrit vlastnikovi prikazu (u ucetni editace vlastnikovi existujiciho prikazu)
+          AND r.owner_user_id = COALESCE(
+            (SELECT o.owner_user_id FROM travel.travel_order o WHERE o.id = NULLIF(:'existing_order_id', '')::uuid),
+            :'user_id'::uuid
+          )
+          -- a nesmi na ni byt navazany jiny prikaz (limit dopravneho patri jedne ceste)
+          AND NOT EXISTS (
+            SELECT 1 FROM travel.travel_order other
+            WHERE other.travel_request_id = r.id
+              AND other.id IS DISTINCT FROM NULLIF(:'existing_order_id', '')::uuid
+          )
         LIMIT 1
       ) t;
     """
@@ -4966,6 +4997,8 @@ def submit_travel_order():
         request_check_sql,
         {
             "request_id": travel_request_id,
+            "existing_order_id": existing_order_id or "",
+            "user_id": request.current_user["user_id"],
         },
     )
     if not request_check or not request_check.get("id"):
@@ -8292,9 +8325,16 @@ def get_sample_orders():
 # Heslo aplikace nikde neuklada: overi ho pokusem o pripojeni na SQL Server.
 
 HELIOS_LOGIN_ENABLED = os.environ.get("HELIOS_LOGIN_ENABLED", "true").lower() in {"1", "true", "yes"}
+
+try:
+    import pyodbc as _pyodbc_for_pooling
+
+    # Bez ODBC poolingu: overovaci spojeni s heslem uzivatele se po overeni skutecne zavre
+    # (jinak by v poolu zustalo a stare heslo by chvili platilo i po zmene v Heliosu).
+    _pyodbc_for_pooling.pooling = False
+except ImportError:
+    pass
 HELIOS_LOGIN_WINDOW_MINUTES = 15
-HELIOS_LOGIN_MAX_FAILURES = 5
-HELIOS_LOGIN_MAX_IP_FAILURES = 20
 HELIOS_USER_SYNC_INTERVAL_HOURS = float(os.environ.get("HELIOS_USER_SYNC_INTERVAL_HOURS", "6") or 0)
 HELIOS_USER_SYNC_MIN_ROWS = 10
 
@@ -8351,7 +8391,7 @@ def fetch_erp_users(login_id: str = "") -> list[dict]:
 
 
 def verify_helios_password(login_id: str, password: str) -> str:
-    """Vraci ok | invalid | expired | no_access | unavailable."""
+    """Vraci ok | invalid | expired | locked | no_access | unavailable."""
     import pyodbc
 
     try:
@@ -8360,68 +8400,79 @@ def verify_helios_password(login_id: str, password: str) -> str:
         return "ok"
     except pyodbc.Error as exc:
         message = str(exc)
-        if "18487" in message or "18488" in message:
+        native_codes = set(re.findall(r"\((\d{4,5})\)", message))
+        if native_codes & {"18487", "18488"}:
             return "expired"
-        if "4060" in message:
+        if "18486" in native_codes:
+            return "locked"
+        if "4060" in native_codes:
             return "no_access"
-        if "18456" in message or "28000" in message:
+        if "18456" in native_codes or (exc.args and str(exc.args[0]) == "28000"):
             return "invalid"
         print(f"[helios-login] SQL Server nedostupny: {message[:300]}")
         return "unavailable"
 
 
 def client_ip_address() -> str:
-    forwarded = str(request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    return (forwarded or request.remote_addr or "")[:64]
+    # Backend posloucha jen na 127.0.0.1 za nasim nginxem, ktery skutecnou IP PRIPOJUJE na konec
+    # X-Forwarded-For. Prvni polozky muze podvrhnout klient, posledni doplnil nas proxy server.
+    forwarded = [part.strip() for part in str(request.headers.get("X-Forwarded-For") or "").split(",") if part.strip()]
+    if forwarded and request.remote_addr in {"127.0.0.1", "::1"}:
+        return forwarded[-1][:64]
+    return (request.remote_addr or "")[:64]
 
 
-def helios_login_blocked(login_key: str, client_ip: str) -> bool:
+# Za neuspech se pocita spatne heslo, neznamy login a rozpracovany pokus (pending),
+# ne vypadek SQL Serveru. Limity jdou nastavit v .env; drz je POD prahem zamykani SQL loginu
+# (Account lockout threshold v lokalni politice serveru se SQL Serverem, plati pri CHECK_POLICY=ON).
+HELIOS_LOGIN_MAX_LOGIN_IP_FAILURES = int(os.environ.get("HELIOS_LOGIN_MAX_LOGIN_IP_FAILURES", "3") or 3)
+HELIOS_LOGIN_MAX_LOGIN_FAILURES = int(os.environ.get("HELIOS_LOGIN_MAX_LOGIN_FAILURES", "5") or 5)
+HELIOS_LOGIN_MAX_IP_FAILURES = int(os.environ.get("HELIOS_LOGIN_MAX_IP_FAILURES", "50") or 50)
+
+
+def reserve_helios_login_attempt(login_key: str, client_ip: str) -> str | None:
+    """Atomicky zkontroluje limity a zapise rozpracovany pokus (pending).
+    Vraci id pokusu, nebo None, kdyz je prihlaseni zablokovane.
+    Zamek pres pg_advisory_xact_lock zajisti, ze soubezne pozadavky limit neobejdou:
+    kazdy dalsi pozadavek uz vidi pokusy predchozich (i ty, ktere se jeste overuji)."""
     sql = """
+      BEGIN;
+      SELECT pg_advisory_xact_lock(hashtext('travel.helios_login_attempt'))::text;
       WITH params AS (
-        SELECT now() - make_interval(mins => :'window'::int) AS since
+        SELECT now() - make_interval(mins => :'window'::int) AS since,
+               ARRAY['invalid', 'unknown_login', 'pending']::text[] AS failure_codes
       ),
-      login_failures AS (
-        SELECT count(*) AS n
-        FROM travel.helios_login_attempt a, params
-        WHERE a.login_key = :'login'::citext
-          AND NOT a.success
-          AND a.attempted_at > GREATEST(params.since, COALESCE((
-            SELECT max(s.attempted_at) FROM travel.helios_login_attempt s
-            WHERE s.login_key = :'login'::citext AND s.success
-          ), params.since))
+      last_success AS (
+        SELECT COALESCE(max(s.attempted_at), '-infinity'::timestamptz) AS at
+        FROM travel.helios_login_attempt s
+        WHERE s.login_key = :'login'::citext
+          AND s.success
       ),
-      ip_failures AS (
-        SELECT count(*) AS n
+      failures AS (
+        SELECT a.*
         FROM travel.helios_login_attempt a, params
-        WHERE NULLIF(:'ip', '') IS NOT NULL
-          AND a.client_ip = :'ip'
-          AND NOT a.success
+        WHERE NOT a.success
+          AND a.error_code = ANY (params.failure_codes)
           AND a.attempted_at > params.since
-      )
-      SELECT jsonb_build_object(
-        'blocked',
-        (SELECT n FROM login_failures) >= :'max_login'::int
-          OR (SELECT n FROM ip_failures) >= :'max_ip'::int
-      )::text;
-    """
-    result = run_psql_json(
-        sql,
-        {
-            "window": HELIOS_LOGIN_WINDOW_MINUTES,
-            "login": login_key,
-            "ip": client_ip,
-            "max_login": HELIOS_LOGIN_MAX_FAILURES,
-            "max_ip": HELIOS_LOGIN_MAX_IP_FAILURES,
-        },
-    ) or {}
-    return bool(result.get("blocked"))
-
-
-def record_helios_login_attempt(login_key: str, client_ip: str, success: bool, error_code: str = "") -> None:
-    sql = """
-      WITH inserted AS (
+      ),
+      verdict AS (
+        SELECT
+          (SELECT count(*) FROM failures f, last_success ls
+            WHERE f.login_key = :'login'::citext
+              AND f.client_ip IS NOT DISTINCT FROM NULLIF(:'ip', '')
+              AND f.attempted_at > ls.at) >= :'max_login_ip'::int
+          OR (SELECT count(*) FROM failures f, last_success ls
+            WHERE f.login_key = :'login'::citext
+              AND f.attempted_at > ls.at) >= :'max_login'::int
+          OR (SELECT count(*) FROM failures f
+            WHERE NULLIF(:'ip', '') IS NOT NULL AND f.client_ip = :'ip') >= :'max_ip'::int
+          AS blocked
+      ),
+      inserted AS (
         INSERT INTO travel.helios_login_attempt(login_key, client_ip, success, error_code)
-        VALUES (:'login'::citext, NULLIF(:'ip', ''), :'success'::boolean, NULLIF(:'error_code', ''))
+        SELECT :'login'::citext, NULLIF(:'ip', ''), false, 'pending'
+        FROM verdict
+        WHERE NOT verdict.blocked
         RETURNING id
       ),
       cleaned AS (
@@ -8429,20 +8480,49 @@ def record_helios_login_attempt(login_key: str, client_ip: str, success: bool, e
         WHERE attempted_at < now() - interval '30 days'
         RETURNING id
       )
-      SELECT jsonb_build_object('id', (SELECT id FROM inserted))::text;
+      SELECT jsonb_build_object('id', (SELECT id::text FROM inserted))::text;
+      COMMIT;
+    """
+    result = run_psql_json(
+        sql,
+        {
+            "window": HELIOS_LOGIN_WINDOW_MINUTES,
+            "max_login_ip": HELIOS_LOGIN_MAX_LOGIN_IP_FAILURES,
+            "max_login": HELIOS_LOGIN_MAX_LOGIN_FAILURES,
+            "max_ip": HELIOS_LOGIN_MAX_IP_FAILURES,
+            "ip": client_ip,
+            "login": login_key,
+        },
+    ) or {}
+    return result.get("id") or None
+
+
+def finish_helios_login_attempt(attempt_id: str | None, success: bool, error_code: str = "", login_key: str = "") -> None:
+    if not attempt_id:
+        return
+    sql = """
+      WITH updated AS (
+        UPDATE travel.helios_login_attempt
+        SET success = :'success'::boolean,
+            error_code = NULLIF(:'error_code', ''),
+            login_key = COALESCE(NULLIF(:'login', '')::citext, login_key)
+        WHERE id = :'id'::bigint
+        RETURNING id
+      )
+      SELECT jsonb_build_object('updated', (SELECT count(*) FROM updated))::text;
     """
     try:
         run_psql_json(
             sql,
             {
-                "login": login_key,
-                "ip": client_ip,
                 "success": "true" if success else "false",
                 "error_code": error_code,
+                "id": attempt_id,
+                "login": login_key,
             },
         )
     except DatabaseError as exc:
-        print(f"[helios-login] Nepodarilo se zapsat pokus o prihlaseni: {exc}")
+        print(f"[helios-login] Nepodarilo se zapsat vysledek pokusu o prihlaseni: {exc}", flush=True)
 
 
 def helios_row_to_sync_item(row: dict) -> dict | None:
@@ -8488,6 +8568,7 @@ def match_helios_sync_items(items: list[dict]) -> list[dict]:
       ) t;
     """
     users = run_psql_json(sql) or []
+    users_by_id = {u["id"]: u for u in users}
     by_helios_login = {u["helios_user_id"]: u["id"] for u in users if u.get("helios_user_id")}
     by_personal = {}
     for u in users:
@@ -8495,17 +8576,28 @@ def match_helios_sync_items(items: list[dict]) -> list[dict]:
             if key:
                 by_personal.setdefault(str(key), u["id"])
     by_employee_id = {str(u["helios_employee_id"]): u["id"] for u in users if u.get("helios_employee_id")}
-    by_login = {u["login_name"]: u["id"] for u in users if u.get("login_name")}
+    batch_logins = {item["login"].lower() for item in items}
 
+    # Parovani jen podle LoginId nebo osobniho cisla / Helios ID (ty nastavuje Helios nebo spravce).
+    # Shoda login_name s LoginId se zamerne nepouziva: cizi lokalni ucet by mohl prevzit nekdo z Heliosu.
     claimed: set[str] = set()
     matched = []
     for item in items:
-        user_id = (
-            by_helios_login.get(item["login"].lower())
-            or by_personal.get(item["personal_number"])
-            or by_employee_id.get(item["helios_employee_id"])
-            or by_login.get(item["login"].lower())
-        )
+        user_id = by_helios_login.get(item["login"].lower())
+        if not user_id:
+            personal_user = by_personal.get(item["personal_number"])
+            employee_user = by_employee_id.get(item["helios_employee_id"])
+            if personal_user and employee_user and personal_user != employee_user:
+                # Osobni cislo a Helios ID ukazuji na dva ruzne ucty - nehadat, nechat na spravci.
+                print(f"[helios-sync] Konflikt uctu pro LoginId {item['login']}: os. cislo a Helios ID patri ruznym uzivatelum, preskakuji", flush=True)
+                continue
+            user_id = personal_user or employee_user
+            linked_login = (users_by_id.get(user_id) or {}).get("helios_user_id") if user_id else None
+            if linked_login and linked_login != item["login"].lower():
+                # Ucet uz je propojeny s jinym LoginId (osobni cislo/ID zrejme pouzito znovu, nebo zmena
+                # loginu). Automaticky neprevzit - cizi data by videl jiny clovek. Vyresi spravce.
+                print(f"[helios-sync] Ucet s os. c. {item['personal_number']} uz patri LoginId {linked_login}, preskakuji {item['login']}", flush=True)
+                continue
         if user_id and user_id in claimed:
             print(f"[helios-sync] Uzivatel {user_id} uz je sparovany, preskakuji LoginId {item['login']}")
             continue
@@ -8517,16 +8609,39 @@ def match_helios_sync_items(items: list[dict]) -> list[dict]:
 
 def sync_helios_users(rows: list[dict], full_sync: bool = False) -> dict:
     items = [item for item in (helios_row_to_sync_item(row) for row in rows) if item]
-    seen_logins: set[str] = set()
+    seen_keys: set[tuple[str, str]] = set()
     unique_items = []
     for item in items:
-        key = item["login"].lower()
-        if key in seen_logins:
+        # LoginId, osobni cislo i Helios ID musi byt v davce jednoznacne (v DB jsou UNIQUE).
+        keys = {("login", item["login"].lower()), ("personal", item["personal_number"]), ("employee", item["helios_employee_id"])}
+        if keys & seen_keys:
+            print(f"[helios-sync] Duplicitni zaznam v pohledu, preskakuji LoginId {item['login']} / os. c. {item['personal_number']}", flush=True)
             continue
-        seen_logins.add(key)
+        seen_keys |= keys
         unique_items.append(item)
     items = match_helios_sync_items(unique_items)
     deactivate = full_sync and len(items) >= HELIOS_USER_SYNC_MIN_ROWS
+
+    # Osirele profily (uzivatel smazan, user_id = NULL) by blokovaly UNIQUE osobni cislo / Helios ID.
+    run_psql_json(
+        """
+        WITH src AS (
+          SELECT * FROM jsonb_to_recordset(:'items'::jsonb) AS s(personal_number text, helios_employee_id text)
+        ),
+        released AS (
+          UPDATE travel.employee_profile ep
+          SET personal_number = CASE WHEN ep.personal_number IN (SELECT personal_number FROM src) THEN NULL ELSE ep.personal_number END,
+              helios_employee_id = CASE WHEN ep.helios_employee_id IN (SELECT helios_employee_id FROM src) THEN NULL ELSE ep.helios_employee_id END,
+              is_active = false
+          WHERE ep.user_id IS NULL
+            AND (ep.personal_number IN (SELECT personal_number FROM src)
+                 OR ep.helios_employee_id IN (SELECT helios_employee_id FROM src))
+          RETURNING ep.id
+        )
+        SELECT jsonb_build_object('released', (SELECT count(*) FROM released))::text;
+        """,
+        {"items": json.dumps([{"personal_number": i["personal_number"], "helios_employee_id": i["helios_employee_id"]} for i in items])},
+    )
 
     sql = """
       WITH src AS (
@@ -8619,17 +8734,45 @@ def sync_helios_users(rows: list[dict], full_sync: bool = False) -> dict:
         ON CONFLICT DO NOTHING
         RETURNING user_id
       ),
+      roles_removed AS (
+        -- Prizak Schvalovatel zrusen v Heliosu: odebrat roli, kterou pridala synchronizace.
+        -- Roli nastavenou rucne spravcem (assigned_by vyplneno) synchronizace neprepisuje.
+        DELETE FROM travel.user_role ur
+        USING synced sy, src s, travel.role r
+        WHERE lower(s.login) = lower(sy.login)
+          AND ur.user_id = sy.id
+          AND ur.role_id = r.id
+          AND r.code = 'approver'
+          AND NOT COALESCE(s.is_approver, false)
+          AND ur.assigned_by IS NULL
+        RETURNING ur.user_id
+      ),
+      linked_active AS (
+        SELECT count(*) AS n
+        FROM travel.app_user
+        WHERE helios_user_id IS NOT NULL AND is_active
+      ),
+      present AS (
+        SELECT DISTINCT lower(value) AS login FROM jsonb_array_elements_text(:'present_logins'::jsonb)
+      ),
+      deactivation_allowed AS (
+        -- Pojistka: kdyz pohled vrati vyrazne mene lidi nez je aktivnich uctu (chyba filtru), nevypinat nikoho.
+        SELECT :'deactivate' = 'true'
+               AND (SELECT count(*) FROM present) >= 0.8 * (SELECT n FROM linked_active) AS ok
+      ),
       deactivated AS (
+        -- Kdo z Heliosu zmizel, je vypnut bez ohledu na to, zda ma i lokalni heslo.
         UPDATE travel.app_user u
         SET is_active = false,
             sync_note = 'helios_left',
             updated_at = now()
-        WHERE :'deactivate' = 'true'
-          AND u.source_system = 'helios'
+        WHERE (SELECT ok FROM deactivation_allowed)
           AND u.is_active
           AND u.helios_user_id IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM src s WHERE lower(s.login) = lower(u.helios_user_id))
           AND NOT EXISTS (SELECT 1 FROM src s WHERE s.user_id = u.id)
+          -- radek v pohledu je, jen byl preskocen (duplicita, konflikt) - nevypinat
+          AND NOT EXISTS (SELECT 1 FROM present p WHERE p.login = lower(u.helios_user_id))
         RETURNING u.id
       ),
       revoked AS (
@@ -8646,18 +8789,50 @@ def sync_helios_users(rows: list[dict], full_sync: bool = False) -> dict:
         'skipped', (SELECT count(*) FROM src) - (SELECT count(*) FROM synced),
         'profiles', (SELECT count(*) FROM profiles),
         'rolesAdded', (SELECT count(*) FROM roles_added),
+        'rolesRemoved', (SELECT count(*) FROM roles_removed),
+        'deactivationBlocked', :'deactivate' = 'true' AND NOT (SELECT ok FROM deactivation_allowed),
         'deactivated', (SELECT count(*) FROM deactivated),
         'users', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id::text, 'login', login)) FROM synced), '[]'::jsonb)
       )::text;
     """
-    # items musi byt posledni: bind_sql nahrazuje postupne a data nesmi projit dalsim nahrazenim
-    result = run_psql_json(
-        sql,
-        {
-            "deactivate": "true" if deactivate else "false",
-            "items": json.dumps(items, ensure_ascii=False),
-        },
-    ) or {}
+    present_logins = sorted({
+        str(pick_erp_value(row, "LoginId") or "").strip().lower()
+        for row in rows
+        if str(pick_erp_value(row, "LoginId") or "").strip()
+    })
+
+    def run_batch(batch: list[dict], allow_deactivate: bool) -> dict:
+        # items musi byt posledni: bind_sql nahrazuje postupne a data nesmi projit dalsim nahrazenim
+        return run_psql_json(
+            sql,
+            {
+                "deactivate": "true" if allow_deactivate else "false",
+                "present_logins": json.dumps(present_logins, ensure_ascii=False),
+                "items": json.dumps(batch, ensure_ascii=False),
+            },
+        ) or {}
+
+    try:
+        result = run_batch(items, deactivate)
+    except DatabaseError as exc:
+        if len(items) <= 1:
+            raise
+        # Jeden vadny zaznam nesmi zastavit synchronizaci vsech: zkusit po jednom, bez vypinani.
+        print(f"[helios-sync] Hromadna synchronizace selhala, zkousim po jednom: {exc}", flush=True)
+        result = {"users": [], "failed": []}
+        for item in items:
+            try:
+                part = run_batch([item], False)
+            except DatabaseError as item_exc:
+                result["failed"].append(item["login"])
+                print(f"[helios-sync] LoginId {item['login']} nelze synchronizovat: {item_exc}", flush=True)
+                continue
+            for key, value in part.items():
+                if key == "users":
+                    result["users"].extend(value or [])
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    result[key] = result.get(key, 0) + value
+        result["deactivationBlocked"] = bool(deactivate)
     result["fullSync"] = full_sync
     result["deactivationEnabled"] = deactivate
     return result
@@ -8692,41 +8867,86 @@ def load_session_user(user_id: str) -> dict | None:
     return run_psql_json(sql, {"user_id": user_id}) or None
 
 
+def is_local_only_login(login_name: str) -> bool:
+    """Lokalni ucet bez vazby na Helios (napr. admin): spatne heslo se nema zkouset proti Heliosu."""
+    sql = """
+      SELECT jsonb_build_object('local', EXISTS (
+        SELECT 1
+        FROM travel.app_user u
+        JOIN travel.local_auth_identity i ON i.user_id = u.id
+        WHERE u.login_name = :'login'::citext
+          AND u.helios_user_id IS NULL
+      ))::text;
+    """
+    return bool((run_psql_json(sql, {"login": login_name}) or {}).get("local"))
+
+
+def after_helios_login_success(user_id: str) -> dict:
+    """Vynuluje pocitadlo chyb lokalniho hesla (neuspech lokalni vetve pred Heliosem neni chyba)
+    a zjisti, jestli ma uzivatel nejaka vozidla."""
+    sql = """
+      WITH reset AS (
+        UPDATE travel.local_auth_identity
+        SET failed_attempts = 0, locked_until = NULL
+        WHERE user_id = :'user_id'::uuid
+          AND (failed_attempts > 0 OR locked_until IS NOT NULL)
+        RETURNING user_id
+      )
+      SELECT jsonb_build_object(
+        'vehicles', (SELECT count(*) FROM travel.vehicle v WHERE v.owner_user_id = :'user_id'::uuid AND v.is_active)
+      )::text;
+    """
+    return run_psql_json(sql, {"user_id": user_id}) or {}
+
+
 def helios_authenticate(login_name: str, password: str) -> tuple[dict | None, str, int]:
     invalid = (None, "invalid_credentials", 401)
     if not HELIOS_LOGIN_ENABLED or "@" in login_name or len(login_name) > 128:
         return invalid
+    if is_local_only_login(login_name):
+        return invalid
+
+    client_ip = client_ip_address()
+    # Pokus se zapise (pending) jeste pred dotazem do Heliosu: limit plati i pro neznamy login
+    # a soubezne pozadavky ho neobejdou.
+    attempt_id = reserve_helios_login_attempt(login_name[:128], client_ip)
+    if not attempt_id:
+        return None, "too_many_attempts", 429
 
     try:
         rows = fetch_erp_users(login_name)
     except ErpError as exc:
-        print(f"[helios-login] Pohled uzivatelu nedostupny: {exc}")
+        print(f"[helios-login] Pohled uzivatelu nedostupny: {exc}", flush=True)
+        finish_helios_login_attempt(attempt_id, False, "unavailable")
         return None, "helios_unavailable", 503
     if len(rows) != 1:
         # LoginId neni v pohledu (nebo neni jednoznacne) - na SQL Server se vubec nezkousime pripojit
+        finish_helios_login_attempt(attempt_id, False, "unknown_login")
         return invalid
 
     row = rows[0]
     login_id = str(pick_erp_value(row, "LoginId") or "").strip()
-    client_ip = client_ip_address()
-    if helios_login_blocked(login_id, client_ip):
-        return None, "too_many_attempts", 429
-
     status = verify_helios_password(login_id, password)
-    record_helios_login_attempt(login_id, client_ip, status == "ok", "" if status == "ok" else status)
+    finish_helios_login_attempt(attempt_id, status == "ok", "" if status == "ok" else status, login_id)
     if status == "invalid":
         return invalid
     if status == "expired":
         return None, "helios_password_expired", 401
+    if status == "locked":
+        return None, "helios_login_locked", 403
     if status == "no_access":
         return None, "helios_no_access", 403
     if status != "ok":
         return None, "helios_unavailable", 503
 
-    result = sync_helios_users([row], full_sync=False)
+    try:
+        result = sync_helios_users([row], full_sync=False)
+    except DatabaseError as exc:
+        print(f"[helios-login] Synchronizace uzivatele {login_id} selhala: {exc}", flush=True)
+        return None, "helios_user_conflict", 409
     synced = result.get("users") or []
     if not synced:
-        print(f"[helios-login] LoginId {login_id} se nepodarilo sparovat ani zalozit: {result}")
+        print(f"[helios-login] LoginId {login_id} se nepodarilo sparovat ani zalozit: {result}", flush=True)
         return None, "helios_user_conflict", 409
     user_id = synced[0]["id"]
 
@@ -8735,19 +8955,23 @@ def helios_authenticate(login_name: str, password: str) -> tuple[dict | None, st
         return None, "account_disabled", 403
     user.pop("is_active", None)
 
-    personal_number = str(pick_erp_value(row, "Cislo") or "").strip()
-    try:
-        vehicle_payloads = [
-            vehicle
-            for vehicle in (
-                erp_vehicle_to_payload(vehicle_row, personal_number, index)
-                for index, vehicle_row in enumerate(fetch_erp_vehicles(personal_number) or [])
-            )
-            if vehicle
-        ]
-        save_erp_vehicles(user_id, vehicle_payloads)
-    except Exception as exc:
-        print(f"[helios-login] Vozidla pro {login_id} se nepodarilo nacist: {exc}")
+    state = after_helios_login_success(user_id)
+    # Vozidla z Heliosu jen pri prvnim prihlaseni (zadna vozidla v aplikaci). Pozdejsi upravy
+    # uzivatele neprepisujeme; aktualizaci z Heliosu spusti tlacitko v profilu.
+    if not int(state.get("vehicles") or 0):
+        personal_number = str(pick_erp_value(row, "Cislo") or "").strip()
+        try:
+            vehicle_payloads = [
+                vehicle
+                for vehicle in (
+                    erp_vehicle_to_payload(vehicle_row, personal_number, index)
+                    for index, vehicle_row in enumerate(fetch_erp_vehicles(personal_number) or [])
+                )
+                if vehicle
+            ]
+            save_erp_vehicles(user_id, vehicle_payloads)
+        except Exception as exc:
+            print(f"[helios-login] Vozidla pro {login_id} se nepodarilo nacist: {exc}", flush=True)
 
     return user, "", 200
 

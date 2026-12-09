@@ -2537,7 +2537,7 @@ textarea:focus {
   width: 100%;
 }
 
-.approval-actions {
+.request-decision-actions {
   align-items: flex-end;
 }
 
@@ -2661,4 +2661,48 @@ body[data-app-mode="admin"] .sidebar .filters {
   body[data-app-mode="admin"] .admin-user-list {
     max-height: 50vh;
   }
+}
+
+.no-wrap {
+  white-space: nowrap;
+}
+
+/* Schvaleni zadosti na mobilu: pole pres celou sirku, tlacitka vedle sebe */
+@media (max-width: 760px) {
+  .request-decision-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    justify-content: stretch;
+    align-items: stretch;
+  }
+
+  .request-decision-actions .max-transport-field {
+    grid-column: 1 / -1;
+    min-width: 0;
+    font-size: 0.9rem;
+  }
+
+  .request-decision-actions button {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
+.transport-limit .no-wrap {
+  color: inherit;
+  font-size: inherit;
+}
+
+/* Soucty v detailu schvalovani: radsi dalsi radek nez zalomena castka */
+@media (min-width: 1101px) {
+  .approval-total-strip {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  }
+}
+
+.approval-total-strip .compact-stat strong {
+  white-space: nowrap;
 }
