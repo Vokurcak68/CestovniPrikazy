@@ -1647,6 +1647,7 @@ def my_travel_requests():
           r.end_at AS "endAt",
           r.purpose AS purpose,
           r.transport AS transport,
+          r.max_transport_amount AS "maxTransportAmount",
           r.approver_user_id::text AS "approverUserId",
           a.display_name AS "approverName",
           r.submitted_at AS "submittedAt",
@@ -1676,6 +1677,7 @@ def my_approved_requests_without_order():
           r.end_at AS "endAt",
           r.purpose,
           r.transport,
+          r.max_transport_amount AS "maxTransportAmount",
           r.approved_at AS "approvedAt"
         FROM travel.travel_request r
         LEFT JOIN travel.travel_order o ON o.travel_request_id = r.id
@@ -1724,6 +1726,61 @@ def pending_travel_requests():
     )
 
 
+def format_czk_amount(value) -> str:
+    text = f"{float(value or 0):,.2f}".replace(",", " ").replace(".", ",")
+    if text.endswith(",00"):
+        text = text[:-3]
+    return f"{text} Kč"
+
+
+@app.get("/api/travel-requests/<travel_request_id>/limits")
+@require_auth
+def travel_request_limits(travel_request_id):
+    request_id = valid_uuid(travel_request_id)
+    if not request_id:
+        return jsonify({"error": "invalid_request_id"}), 400
+    user = request.current_user
+    can_review_any = has_role(user, "admin") or has_role(user, "accountant")
+    sql = """
+      SELECT COALESCE((
+        SELECT jsonb_build_object(
+          'id', r.id::text,
+          'requestNo', r.request_no,
+          'status', r.status::text,
+          'maxTransportAmount', r.max_transport_amount,
+          'approvedAt', r.approved_at,
+          'approverName', approver.display_name
+        )
+        FROM travel.travel_request r
+        LEFT JOIN travel.app_user approver ON approver.id = r.approver_user_id
+        WHERE r.id = :'request_id'::uuid
+          AND (
+            :'can_review_any'::boolean
+            OR r.owner_user_id = :'user_id'::uuid
+            OR r.approver_user_id = :'user_id'::uuid
+            OR EXISTS (
+              SELECT 1
+              FROM travel.travel_order o
+              JOIN travel.approval_request ar ON ar.travel_order_id = o.id
+              WHERE o.travel_request_id = r.id
+                AND ar.approver_user_id = :'user_id'::uuid
+            )
+          )
+      ), '{}'::jsonb)::text;
+    """
+    limits = run_psql_json(
+        sql,
+        {
+            "request_id": request_id,
+            "user_id": user["user_id"],
+            "can_review_any": "true" if can_review_any else "false",
+        },
+    )
+    if not limits or not limits.get("id"):
+        return jsonify({"error": "request_not_found"}), 404
+    return jsonify(limits)
+
+
 @app.post("/api/travel-requests/<travel_request_id>/decision")
 @require_auth
 def travel_request_decision(travel_request_id):
@@ -1738,6 +1795,16 @@ def travel_request_decision(travel_request_id):
         return jsonify({"error": "invalid_action"}), 400
     if action == "rejected" and not reason:
         return jsonify({"error": "missing_rejection_reason"}), 400
+    max_transport = ""
+    if action == "approved":
+        raw_max_transport = str(payload.get("maxTransportAmount") if payload.get("maxTransportAmount") is not None else "").strip().replace(" ", "").replace(",", ".")
+        try:
+            max_transport_value = float(raw_max_transport)
+        except ValueError:
+            return jsonify({"error": "missing_max_transport"}), 400
+        if max_transport_value < 0 or max_transport_value > 9_999_999:
+            return jsonify({"error": "invalid_max_transport"}), 400
+        max_transport = f"{max_transport_value:.2f}"
 
     user_id = request.current_user["user_id"]
     can_review_any = has_role(request.current_user, "admin")
@@ -1748,6 +1815,7 @@ def travel_request_decision(travel_request_id):
             approved_at = CASE WHEN :'action' = 'approved' THEN now() ELSE NULL END,
             rejected_at = CASE WHEN :'action' = 'rejected' THEN now() ELSE NULL END,
             rejection_reason = CASE WHEN :'action' = 'rejected' THEN NULLIF(:'reason', '') ELSE NULL END,
+            max_transport_amount = CASE WHEN :'action' = 'approved' THEN NULLIF(:'max_transport', '')::numeric ELSE NULL END,
             updated_at = now()
         WHERE r.id = :'request_id'::uuid
           AND r.status = 'submitted'
@@ -1792,6 +1860,7 @@ def travel_request_decision(travel_request_id):
             "request_id": request_id,
             "action": action,
             "reason": reason,
+            "max_transport": max_transport,
             "user_id": user_id,
             "can_review_any": "true" if can_review_any else "false",
         },
@@ -1806,6 +1875,8 @@ def travel_request_decision(travel_request_id):
     if to_email:
         if decision.get("status") == "approved":
             body = f"{email_greeting(owner)}\n\nvaše žádost {decision.get('requestNo')} byla schválena.\n"
+            if max_transport:
+                body += f"Schválené maximální dopravné: {format_czk_amount(max_transport)}.\n"
         else:
             body = (
                 f"{email_greeting(owner)}\n\nvaše žádost {decision.get('requestNo')} byla zamítnuta.\n"
@@ -1891,6 +1962,18 @@ def approval_request_detail(approval_request_id):
             'name', approver.display_name,
             'email', approver.email::text
           ) AS approver,
+          COALESCE((
+            SELECT jsonb_build_object(
+              'id', tr.id::text,
+              'requestNo', tr.request_no,
+              'maxTransportAmount', tr.max_transport_amount,
+              'approvedAt', tr.approved_at,
+              'approverName', tr_approver.display_name
+            )
+            FROM travel.travel_request tr
+            LEFT JOIN travel.app_user tr_approver ON tr_approver.id = tr.approver_user_id
+            WHERE tr.id = order_row.travel_request_id
+          ), '{}'::jsonb) AS "travelRequest",
           COALESCE((
             SELECT to_jsonb(total_row)
             FROM (

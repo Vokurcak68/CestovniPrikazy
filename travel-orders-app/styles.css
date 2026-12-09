@@ -2474,3 +2474,126 @@ textarea:focus {
   height: 15px;
   accent-color: var(--accent, #0ea5e9);
 }
+
+/* Chybová hláška a nevyplněná pole ve formuláři žádosti */
+.inline-message.is-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger);
+  border-left-width: 5px;
+  background: #fff1f4;
+  color: var(--danger);
+  font-weight: 600;
+  animation: inline-message-shake 0.35s ease-in-out;
+}
+
+.inline-message-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-weight: 700;
+}
+
+.field-invalid > span {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.field-invalid input,
+.field-invalid select,
+.field-invalid textarea {
+  border-color: var(--danger);
+  background: #fff7f9;
+  box-shadow: 0 0 0 3px rgba(177, 59, 92, 0.15);
+}
+
+@keyframes inline-message-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-message.is-error { animation: none; }
+}
+
+/* Maximální dopravné ze žádosti o vycestování */
+.max-transport-field {
+  display: grid;
+  gap: 4px;
+  min-width: 150px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.max-transport-field input {
+  width: 100%;
+}
+
+.approval-actions {
+  align-items: flex-end;
+}
+
+.transport-limit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--accent);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.transport-limit > div {
+  display: grid;
+  gap: 2px;
+}
+
+.transport-limit strong {
+  font-size: 1.15rem;
+}
+
+.transport-limit span {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.transport-limit .transport-limit-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.transport-limit.is-over {
+  border-color: var(--danger);
+  background: #fff1f4;
+}
+
+.transport-limit.is-over .transport-limit-current strong,
+.transport-limit.is-over .transport-limit-current span:last-child {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.transport-limit-readonly {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.transport-limit-readonly span {
+  color: var(--muted);
+  font-size: 0.88rem;
+}

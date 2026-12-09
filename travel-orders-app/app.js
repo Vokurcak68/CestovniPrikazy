@@ -110,6 +110,11 @@ let requestState = {
   selectedId: null,
   loaded: false,
   message: "",
+  // Rozepsaná data žádosti, která se nepodařilo uložit (aby se formulář po chybě nevymazal).
+  draft: null,
+  // Pole žádosti, která chybí nebo jsou chybně vyplněná (zvýrazní se červeně).
+  invalidFields: [],
+  messageKind: "",
 };
 let adminState = {
   users: [],
@@ -252,6 +257,8 @@ els.logoutBtn.addEventListener("click", logout);
       if (requestItem) {
         appMode = "requests";
         requestState.selectedId = requestItem.dataset.requestId;
+        requestState.draft = null;
+        clearRequestErrors();
         renderRequests();
         return;
       }
@@ -260,6 +267,8 @@ els.logoutBtn.addEventListener("click", logout);
       if (newRequest) {
         appMode = "requests";
         requestState.selectedId = null;
+        requestState.draft = null;
+        clearRequestErrors();
         renderRequests();
         return;
       }
@@ -477,7 +486,7 @@ function resetSessionScopedState() {
   };
   profileState = { data: null, loaded: false, message: "" };
   samplesState = { orders: [], selectedId: null, loaded: false, message: "" };
-  requestState = { items: [], selectedId: null, loaded: false, message: "" };
+  requestState = { items: [], selectedId: null, loaded: false, message: "", draft: null, invalidFields: [], messageKind: "" };
 }
 
 function currentUserId() {
@@ -1152,6 +1161,38 @@ function requestDateValue(value) {
   return v ? v.slice(0, 10) : ""
 }
 
+const REQUEST_REQUIRED_FIELDS = [
+  ["destination", "cíl cesty"],
+  ["startAt", "datum odjezdu"],
+  ["endAt", "datum příjezdu"],
+  ["approverUserId", "schvalovatele"],
+  ["purpose", "důvod cesty"],
+];
+
+const REQUEST_ERROR_FIELDS = {
+  missing_destination: ["destination"],
+  missing_purpose: ["purpose"],
+  missing_dates: ["startAt", "endAt"],
+  missing_approver: ["approverUserId"],
+  self_approver_not_allowed: ["approverUserId"],
+};
+
+function missingRequestFields(requestItem) {
+  return REQUEST_REQUIRED_FIELDS.filter(([path]) => !String(requestItem[path] || "").trim());
+}
+
+function clearRequestErrors() {
+  requestState.invalidFields = [];
+  requestState.messageKind = "";
+}
+
+function setRequestError(message, fields = []) {
+  requestState.message = message;
+  requestState.messageKind = "error";
+  requestState.invalidFields = fields;
+  showToast(message, "error", 6000);
+}
+
 function requestErrorMessage(code) {
   if (code === "missing_destination") return "Vyplň cíl cesty."
   if (code === "missing_purpose") return "Vyplň důvod cesty."
@@ -1191,6 +1232,13 @@ function collectRequestFromForm() {
 
 async function saveRequestFromForm() {
   const requestItem = collectRequestFromForm();
+  const missing = missingRequestFields(requestItem);
+  if (missing.length) {
+    setRequestError(`Žádost není kompletní. Vyplň ${missing.map(([, label]) => label).join(", ")}.`, missing.map(([path]) => path));
+    requestState.draft = requestItem;
+    renderRequests();
+    return false;
+  }
   try {
     const response = await apiFetch("/api/travel-requests", {
       method: "POST",
@@ -1198,18 +1246,22 @@ async function saveRequestFromForm() {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      requestState.message = requestErrorMessage(payload.error || "");
+      setRequestError(requestErrorMessage(payload.error || ""), REQUEST_ERROR_FIELDS[payload.error] || []);
+      requestState.draft = requestItem;
       renderRequests();
       return false;
     }
-    requestState.message = "Žáádost uložena.";
+    requestState.message = "Žádost uložena.";
+    requestState.draft = null;
+    clearRequestErrors();
     requestState.loaded = false;
     await loadMyTravelRequests(true);
     if (payload.request?.id) requestState.selectedId = payload.request.id;
     renderRequests();
     return true;
   } catch {
-    requestState.message = "Žádost se nepodařilo uložit.";
+    setRequestError("Žádost se nepodařilo uložit.");
+    requestState.draft = requestItem;
     renderRequests();
     return false;
   }
@@ -1300,7 +1352,10 @@ async function createOrderFromApprovedRequest() {
 }
 
 function renderRequests() {
-  const selected = getSelectedRequest() || createEmptyRequest();
+  const draft = requestState.draft && (requestState.draft.id || null) === (requestState.selectedId || null)
+    ? requestState.draft
+    : null;
+  const selected = draft || getSelectedRequest() || createEmptyRequest();
   const approvers = orderApproverOptions();
   const selectedApproverId = selected.approverUserId || defaultOrderApprover()?.id || "";
 
@@ -1333,7 +1388,7 @@ function renderRequests() {
           ${selected.id && selected.status !== "approved" ? `<button type="button" class="status-btn submitted" data-request-action="submit">Odeslat ke schválení</button>` : ""}
         </div>
       </div>
-      ${requestState.message ? `<p class="inline-message">${escapeHtml(requestState.message)}</p>` : ""}
+      ${requestState.message ? `<p class="inline-message ${requestState.messageKind === "error" ? "is-error" : ""}" ${requestState.messageKind === "error" ? 'role="alert"' : ""}>${requestState.messageKind === "error" ? '<span class="inline-message-icon" aria-hidden="true">!</span>' : ""}${escapeHtml(requestState.message)}</p>` : ""}
       <section class="section"><div class="section-body form-grid">
         <input type="hidden" data-request-path="id" value="${escapeHtml(selected.id || "")}" />
         <label><span>Cíl cesty</span><input data-request-path="destination" type="text" value="${escapeHtml(selected.destination || "")}" /></label>
@@ -1354,9 +1409,36 @@ function renderRequests() {
           </select>
         </label>
         <label class="wide"><span>Důvod cesty</span><textarea data-request-path="purpose">${escapeHtml(selected.purpose || "")}</textarea></label>
+        ${hasTransportLimit(selected.maxTransportAmount) ? `
+          <div class="wide transport-limit-readonly">
+            <span>Maximální dopravné schválené schvalovatelem</span>
+            <strong>${escapeHtml(formatCurrency(Number(selected.maxTransportAmount)))}</strong>
+          </div>` : ""}
       </div></section>
     </div>
   `;
+  markInvalidRequestFields();
+}
+
+function markInvalidRequestFields() {
+  const invalid = requestState.invalidFields || [];
+  if (!invalid.length) return;
+  let first = null;
+  invalid.forEach((path) => {
+    const field = els.form.querySelector(`[data-request-path="${path}"]`);
+    if (!field) return;
+    field.setAttribute("aria-invalid", "true");
+    field.closest("label")?.classList.add("field-invalid");
+    // Po opravě pole zvýraznění zmizí
+    field.addEventListener("input", () => {
+      field.removeAttribute("aria-invalid");
+      field.closest("label")?.classList.remove("field-invalid");
+      requestState.invalidFields = requestState.invalidFields.filter((item) => item !== path);
+    }, { once: true });
+    first ||= field;
+  });
+  els.form.querySelector(".inline-message.is-error")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  first?.focus({ preventScroll: true });
 }
 
 async function loadAdminData() {
@@ -3152,6 +3234,15 @@ function approvalDetailSection(detail) {
           ${approvalCheck("Lhůta schválení", approval.dueAt ? formatDateTime(approval.dueAt) : "Bez termínu", approval.isOverdue ? "Po termínu" : "V termínu")}
         </div>
 
+        ${(() => {
+          const limitInfo = detail.travelRequest || {};
+          if (!hasTransportLimit(limitInfo.maxTransportAmount)) return "";
+          const transport = Number(total.transportAmount || calc.totalTransport || 0);
+          const over = transport - Number(limitInfo.maxTransportAmount);
+          return over > 0.005
+            ? `<p class="inline-message is-error" role="alert"><span class="inline-message-icon" aria-hidden="true">!</span>Cestovné ${escapeHtml(formatCurrency(transport))} překračuje maximální dopravné ze žádosti ${escapeHtml(limitInfo.requestNo || "")} (${escapeHtml(formatCurrency(Number(limitInfo.maxTransportAmount)))}) o ${escapeHtml(formatCurrency(over))}.</p>`
+            : "";
+        })()}
         <div class="approval-total-strip">
           ${(() => {
             const snapshotTrip = detailSnapshotOrder(detail).trip || {};
@@ -3165,6 +3256,7 @@ function approvalDetailSection(detail) {
               ${compactStat("Celkem", "approvalGross", formatCurrency(grossCzk))}
               ${hasFc ? compactStat(tripCurrency, "approvalGrossInCurrency", fc(grossCzk)) : ""}
               ${compactStat("Cestovné", "approvalTransport", formatCurrency(total.transportAmount || calc.totalTransport || 0))}
+              ${hasTransportLimit(detail.travelRequest?.maxTransportAmount) ? compactStat("Max. dopravné", "approvalTransportLimit", formatCurrency(Number(detail.travelRequest.maxTransportAmount))) : ""}
               ${compactStat("Stravné", "approvalMeals", formatCurrency(total.mealAmount || calc.totalMeals || 0))}
               ${compactStat("Nocležné", "approvalLodging", formatCurrency(total.lodgingAmount || calc.totalLodging || 0))}
               ${compactStat("Výdaje", "approvalOther", formatCurrency(total.otherAmount || calc.totalOther || 0))}
@@ -3365,6 +3457,21 @@ function heliosStagingSyncError(code = "") {
 async function decideTravelRequest(action, requestId) {
   if (!requestId) return;
   let reason = "";
+  let maxTransportAmount = null;
+  if (action === "approved") {
+    const field = els.form.querySelector(`[data-max-transport-for="${CSS.escape(requestId)}"]`);
+    const raw = String(field?.value || "").trim().replace(/\s/g, "").replace(",", ".");
+    if (raw === "" || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+      approvalState.message = "Před schválením vyplň maximální výši dopravného (0 nebo více Kč).";
+      showToast(approvalState.message, "error", 6000);
+      renderApprovals();
+      const again = els.form.querySelector(`[data-max-transport-for="${CSS.escape(requestId)}"]`);
+      again?.closest("label")?.classList.add("field-invalid");
+      again?.focus();
+      return;
+    }
+    maxTransportAmount = Number(raw);
+  }
   if (action === "rejected") {
     reason = prompt("Důvod zamítnutí žádosti:", "") || "";
     if (!reason.trim()) {
@@ -3375,7 +3482,7 @@ async function decideTravelRequest(action, requestId) {
   }
   const response = await apiFetch(`/api/travel-requests/${encodeURIComponent(requestId)}/decision`, {
     method: "POST",
-    body: JSON.stringify({ action, reason }),
+    body: JSON.stringify({ action, reason, maxTransportAmount }),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -3389,6 +3496,8 @@ async function decideTravelRequest(action, requestId) {
 
 function travelRequestDecisionError(code = "") {
   if (code === "missing_rejection_reason") return "Důvod zamítnutí je povinný.";
+  if (code === "missing_max_transport") return "Před schválením vyplň maximální výši dopravného.";
+  if (code === "invalid_max_transport") return "Maximální výše dopravného musí být 0 nebo více Kč.";
   if (code === "invalid_action") return "Neplatná akce žádosti.";
   if (code === "request_decision_failed") return "Žádost už byla vyřízena, nebo k ní nemáš přístup.";
   return "Rozhodnutí o žádosti se nepodařilo uložit.";
@@ -3486,6 +3595,7 @@ function renderForm(options = {}) {
       </div>
 
       ${returnNoticeBanner(order)}
+      ${transportLimitBanner(order, calc)}
       ${overviewSection(order, calc)}
       ${tabsSection()}
       ${activeTabSection(order, calc)}
@@ -3534,6 +3644,93 @@ function overviewSection(order, calc) {
       </div>
     </section>
   `;
+}
+
+// Limity ze žádosti o vycestování podle id žádosti (načítají se z /api/travel-requests/<id>/limits).
+const transportLimitCache = {};
+const transportLimitLoading = new Set();
+
+function hasTransportLimit(value) {
+  return value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
+}
+
+function orderTransportLimit(order) {
+  const requestId = order?.travelRequestId;
+  if (!requestId) return null;
+  const fromApproval = approvalState.detail?.travelRequest;
+  if (fromApproval?.id === requestId) return fromApproval;
+  const own = requestState.items.find((item) => item.id === requestId);
+  if (own && "maxTransportAmount" in own) return { ...own, approverName: own.approverName };
+  if (transportLimitCache[requestId]) return transportLimitCache[requestId];
+  loadTransportLimit(requestId);
+  return null;
+}
+
+async function loadTransportLimit(requestId) {
+  if (!API_ENABLED || !currentUser || transportLimitLoading.has(requestId)) return;
+  transportLimitLoading.add(requestId);
+  try {
+    const response = await apiFetch(`/api/travel-requests/${encodeURIComponent(requestId)}/limits`);
+    transportLimitCache[requestId] = response.ok ? await response.json() : { id: requestId, unavailable: true };
+  } catch {
+    return;
+  } finally {
+    transportLimitLoading.delete(requestId);
+  }
+  const order = getSelectedOrder();
+  if (appMode === "orders" && order?.travelRequestId === requestId) updateTransportLimitUi(order, calculateOrder(order));
+}
+
+function transportLimitContent(limitInfo, calc) {
+  if (!limitInfo || limitInfo.unavailable) return "";
+  if (!hasTransportLimit(limitInfo.maxTransportAmount)) {
+    return `
+      <div>
+        <strong>Maximální dopravné nebylo ve žádosti ${escapeHtml(limitInfo.requestNo || "")} stanoveno</strong>
+        <span>Žádost byla schválena před zavedením limitu.</span>
+      </div>
+    `;
+  }
+  const limit = Number(limitInfo.maxTransportAmount);
+  const transport = Number(calc.totalTransport || 0);
+  const over = transport - limit;
+  return `
+    <div>
+      <span class="transport-limit-label">Maximální dopravné ze žádosti ${escapeHtml(limitInfo.requestNo || "")}</span>
+      <strong>${escapeHtml(formatCurrency(limit))}</strong>
+      <span>Schválil(a) ${escapeHtml(limitInfo.approverName || "schvalovatel")}${limitInfo.approvedAt ? ` · ${escapeHtml(formatDateTime(limitInfo.approvedAt))}` : ""}</span>
+    </div>
+    <div class="transport-limit-current">
+      <span class="transport-limit-label">Cestovné a PHM v příkazu</span>
+      <strong>${escapeHtml(formatCurrency(transport))}</strong>
+      <span>${over > 0.005 ? `Překročeno o ${escapeHtml(formatCurrency(over))}` : `Zbývá ${escapeHtml(formatCurrency(limit - transport))}`}</span>
+    </div>
+  `;
+}
+
+function transportLimitClass(limitInfo, calc) {
+  if (!limitInfo || !hasTransportLimit(limitInfo.maxTransportAmount)) return "transport-limit";
+  return Number(calc.totalTransport || 0) - Number(limitInfo.maxTransportAmount) > 0.005
+    ? "transport-limit is-over"
+    : "transport-limit";
+}
+
+// Panel jen ke čtení: limit stanovuje schvalovatel žádosti, na příkazu ho nikdo nemění.
+function transportLimitBanner(order, calc) {
+  if (!order?.travelRequestId) return "";
+  const limitInfo = orderTransportLimit(order);
+  const content = transportLimitContent(limitInfo, calc);
+  return `<section class="${transportLimitClass(limitInfo, calc)}" data-transport-limit aria-label="Limit dopravného" ${content ? "" : "hidden"}>${content}</section>`;
+}
+
+function updateTransportLimitUi(order, calc) {
+  const banner = document.querySelector("[data-transport-limit]");
+  if (!banner) return;
+  const limitInfo = orderTransportLimit(order);
+  const content = transportLimitContent(limitInfo, calc);
+  banner.className = transportLimitClass(limitInfo, calc);
+  banner.hidden = !content;
+  banner.innerHTML = content;
 }
 
 function returnNoticeBanner(order) {
@@ -4668,6 +4865,8 @@ async function handleFormClick(event) {
       await createOrderFromApprovedRequest();
     } else if (requestAction.dataset.requestAction === "new") {
       requestState.selectedId = null;
+      requestState.draft = null;
+      clearRequestErrors();
       renderRequests();
     }
     return;
@@ -5235,6 +5434,10 @@ function pendingRequestCard(item) {
         <p>${escapeHtml(formatDateTime(item.startAt || ""))} - ${escapeHtml(formatDateTime(item.endAt || ""))}</p>
       </div>
       <div class="approval-actions">
+        <label class="max-transport-field">
+          <span>Max. dopravné (Kč)</span>
+          <input type="number" min="0" step="1" inputmode="decimal" placeholder="např. 2000" data-max-transport-for="${escapeHtml(item.id)}" />
+        </label>
         <button type="button" class="primary-btn" data-travel-request-action="approved" data-travel-request-id="${escapeHtml(item.id)}">Schválit</button>
         <button type="button" class="status-btn danger" data-travel-request-action="rejected" data-travel-request-id="${escapeHtml(item.id)}">Zamítnout</button>
       </div>
@@ -5928,6 +6131,7 @@ function refreshDerivedUi(order) {
 }
 
 function updateSummaryValues(order, calc) {
+  updateTransportLimitUi(order, calc);
   const values = {
     totalKm: formatNumber(calc.totalKm, 0),
     totalHours: formatNumber(calc.totalHours, 2),
