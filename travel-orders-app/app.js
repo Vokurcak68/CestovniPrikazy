@@ -431,8 +431,17 @@ async function decideApproval_legacy1(action, approvalId) {
   const stage = String(approvalState.detail?.approval?.stage || "manager");
   let comment = "";
   if (action !== "approved") {
-    const promptLabel = action === "returned" ? "Důvod vrácení k doplnění:" : "Důvod zamítnutí:";
-    comment = prompt(promptLabel, "") || "";
+    const isReturn = action === "returned";
+    const answer = await appPrompt(isReturn ? "Důvod vrácení (uvidí ho žadatel)" : "Důvod zamítnutí (uvidí ho žadatel)", {
+      title: isReturn ? "Vrátit příkaz k doplnění" : "Zamítnout cestovní příkaz",
+      confirmText: isReturn ? "Vrátit k doplnění" : "Zamítnout",
+      danger: !isReturn,
+      multiline: true,
+      required: true,
+      requiredMessage: "Napiš důvod, bez něj to nejde.",
+    });
+    if (answer === null) return;
+    comment = answer;
     if (!comment.trim()) {
       approvalState.message = "Komentář je povinný.";
       renderApprovals();
@@ -1380,14 +1389,19 @@ async function fetchApprovedRequestsWithoutOrder() {
 async function pickApprovedRequestForNewOrder() {
   const items = await fetchApprovedRequestsWithoutOrder();
   if (!items.length) {
-    alert("Nemáš schválenou žádost bez navázaného cestovního příkazu.");
+    appAlert("Nemáš schválenou žádost bez navázaného cestovního příkazu.");
     return null;
   }
   if (items.length === 1) return items[0];
-  const lines = items.map((item, idx) => `${idx + 1}: ${item.requestNo} | ${item.destination} | ${formatDateTime(item.startAt)} - ${formatDateTime(item.endAt)}`).join("\n");
-  const pick = Number(prompt(`Vyber číslo schválené žádosti:\n${lines}`, "1"));
-  if (!Number.isInteger(pick) || pick < 1 || pick > items.length) return null;
-  return items[pick - 1];
+  return appChoose(
+    "Ke které cestě příkaz zakládáš?",
+    items.map((item) => ({
+      value: item,
+      label: `${item.destination || "Bez cíle"} · ${item.requestNo || "žádost"}`,
+      description: `${formatDateTime(item.startAt)} – ${formatDateTime(item.endAt)}${hasTransportLimit(item.maxTransportAmount) ? ` · limit dopravného ${formatCurrency(Number(item.maxTransportAmount))}` : ""}`,
+    })),
+    { message: "Nabízím schválené žádosti, ke kterým ještě není cestovní příkaz.", confirmText: "Založit příkaz" },
+  );
 }
 
 function createOrderFromRequest(requestItem) {
@@ -1406,7 +1420,7 @@ function createOrderFromRequest(requestItem) {
 async function createOrderFromApprovedRequest() {
   const selectedRequest = getSelectedRequest();
   if (!selectedRequest || selectedRequest.status !== "approved") {
-    alert("Vybraná žádost není schválená.");
+    appAlert("Vybraná žádost není schválená.");
     return;
   }
 
@@ -2104,7 +2118,7 @@ async function deleteAdminUser(user) {
   }
 
   const label = user.display_name || user.login_name || user.email || "tohoto uživatele";
-  if (!window.confirm(`Opravdu smazat uživatele ${label}? Tato akce je nevratná.`)) return;
+  if (!(await appConfirm(`Opravdu smazat uživatele ${label}? Tato akce je nevratná.`, { title: "Smazat uživatele", confirmText: "Smazat", danger: true }))) return;
 
   const response = await apiFetch(`/api/admin/users/${user.id}`, {
     method: "DELETE",
@@ -2197,7 +2211,7 @@ async function removeAdminVehicleCard(button) {
     const message = wasDefault
       ? `Opravdu odebrat výchozí vozidlo ${label}? Po odebrání se jako výchozí nastaví jiné vozidlo.`
       : `Opravdu odebrat vozidlo ${label}?`;
-    if (!window.confirm(message)) return;
+    if (!(await appConfirm(message, { title: "Odebrat vozidlo", confirmText: "Odebrat", danger: true }))) return;
   }
 
   card.remove();
@@ -2248,7 +2262,7 @@ async function removeVehicleDocumentCard(button) {
   if (!documentCard || !list) return;
 
   const fileName = documentCard.querySelector('[data-vehicle-document-field="fileName"]')?.value || "OTP";
-  if (!window.confirm(`Opravdu odebrat přílohu ${fileName}?`)) return;
+  if (!(await appConfirm(`Opravdu odebrat přílohu ${fileName}?`, { title: "Odebrat přílohu", confirmText: "Odebrat", danger: true }))) return;
   documentCard.remove();
   if (!list.querySelector("[data-vehicle-document]")) {
     list.innerHTML = `<p class="note">Není přiložené OTP.</p>`;
@@ -3586,7 +3600,7 @@ function fuelPriceModeLabel(value) {
 }
 
 async function decideApproval_legacy_old(action, approvalId) {
-  const comment = action === "approved" ? "" : prompt("Poznámka pro žadatele:", "") || "";
+  const comment = action === "approved" ? "" : (await appPrompt("Poznámka pro žadatele", { multiline: true })) || "";
   const response = await apiFetch(`/api/approval-requests/${approvalId}/decision`, {
     method: "POST",
     body: JSON.stringify({ action, comment }),
@@ -3641,7 +3655,16 @@ async function decideTravelRequest(action, requestId) {
     maxTransportAmount = Number(raw);
   }
   if (action === "rejected") {
-    reason = prompt("Důvod zamítnutí žádosti:", "") || "";
+    const answer = await appPrompt("Důvod zamítnutí (uvidí ho žadatel)", {
+      title: "Zamítnout žádost o vycestování",
+      confirmText: "Zamítnout žádost",
+      danger: true,
+      multiline: true,
+      required: true,
+      requiredMessage: "Napiš důvod, bez něj žádost zamítnout nejde.",
+    });
+    if (answer === null) return;
+    reason = answer;
     if (!reason.trim()) {
       approvalState.message = "Důvod zamítnutí je povinný.";
       renderApprovals();
@@ -4742,11 +4765,11 @@ function canEditOrder(order) {
 function blockLockedOrderEdit(order) {
   if (canEditOrder(order)) return false;
   if (isImportedOrder(order)) {
-    alert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
+    appAlert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
     renderForm();
     return true;
   }
-  alert("Schválený cestovní příkaz nejde upravovat přímo. Nejdřív ho vrať do úprav, oprav položky, znovu předej ke schválení a po schválení proveď novou synchronizaci do Heliosu.");
+  appAlert("Schválený cestovní příkaz nejde upravovat přímo. Nejdřív ho vrať do úprav, oprav položky, znovu předej ke schválení a po schválení proveď novou synchronizaci do Heliosu.");
   renderForm();
   return true;
 }
@@ -4962,7 +4985,7 @@ async function openOrderForEdit(travelOrderId) {
   // Get order data from approval detail
   const detail = approvalState.detail;
   if (!detail || detail.order?.id !== travelOrderId) {
-    alert("Cestovní příkaz se nepodařilo najít.");
+    appAlert("Cestovní příkaz se nepodařilo najít.");
     return;
   }
 
@@ -5024,7 +5047,7 @@ async function handleFormClick(event) {
         const url = URL.createObjectURL(blob);
         window.open(url, "_blank");
       } catch (err) {
-        alert("Chyba při načítání přílohy: " + err.message);
+        appAlert("Chyba při načítání přílohy: " + err.message);
       }
     }
     return;
@@ -5224,7 +5247,7 @@ async function handleFormClick(event) {
     const form = document.querySelector("[data-attachment-form]");
     const fileInput = form?.querySelector("[data-attachment-file]");
     if (!fileInput?.files?.length) {
-      alert("Vyberte prosím soubor k nahrání.");
+      appAlert("Vyberte prosím soubor k nahrání.");
       return;
     }
     await addAttachmentFiles(order, fileInput);
@@ -5296,14 +5319,14 @@ async function handleFormClick(event) {
 
     applyWorkflowAction(order, action);
   } else if (API_ENABLED && ["approve", "reject"].includes(action)) {
-    alert("Schválení se provádí jen ve frontě vybraného schvalovatele.");
+    appAlert("Schválení se provádí jen ve frontě vybraného schvalovatele.");
     return;
   } else if (API_ENABLED && action === "return" && order.status !== "approved") {
-    alert("Vrácení ke schvalování se provádí jen ve frontě vybraného schvalovatele.");
+    appAlert("Vrácení ke schvalování se provádí jen ve frontě vybraného schvalovatele.");
     return;
   } else if (API_ENABLED && action === "return" && order.status === "approved") {
     if (isImportedOrder(order)) {
-      alert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
+      appAlert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
       return;
     }
     const returned = await returnOrderToDraft(order);
@@ -5320,12 +5343,12 @@ async function handleFormClick(event) {
 
 async function returnOrderToDraft(order) {
   if (!ownsOrder(order)) {
-    alert("Do úprav může cestovní příkaz vrátit jen jeho vlastník.");
+    appAlert("Do úprav může cestovní příkaz vrátit jen jeho vlastník.");
     return false;
   }
   const orderId = order.serverId || order.id;
   if (!orderId) {
-    alert("Cestovní příkaz nemá serverové ID.");
+    appAlert("Cestovní příkaz nemá serverové ID.");
     return false;
   }
   try {
@@ -5335,7 +5358,7 @@ async function returnOrderToDraft(order) {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      alert(returnToDraftErrorMessage(payload.error));
+      appAlert(returnToDraftErrorMessage(payload.error));
       return false;
     }
     order.serverId = payload.order?.travelOrderId || order.serverId;
@@ -5346,11 +5369,11 @@ async function returnOrderToDraft(order) {
     order.approval.approverUserId = order.approval.approverUserId || defaultOrderApprover()?.id || "";
     const sync = payload.order?.helios_staging_sync;
     if (sync && !sync.ok) {
-      alert(`Cestovní příkaz je vrácený do úprav, ale Helios staging se nepodařilo aktualizovat: ${heliosStagingSyncError(sync.error)}.`);
+      appAlert(`Cestovní příkaz je vrácený do úprav, ale Helios staging se nepodařilo aktualizovat: ${heliosStagingSyncError(sync.error)}.`);
     }
     return true;
   } catch {
-    alert("Vrácení cestovního příkazu do úprav se nepodařilo.");
+    appAlert("Vrácení cestovního příkazu do úprav se nepodařilo.");
     return false;
   }
 }
@@ -5365,7 +5388,7 @@ function returnToDraftErrorMessage(code) {
 async function submitOrderForApproval(order) {
   // Allow accountants to submit orders they're editing for approval
   if (!ownsOrder(order) && !order._editingAsAccountant) {
-    alert("Tento cestovní příkaz nemůže předat jiný uživatel než jeho vlastník.");
+    appAlert("Tento cestovní příkaz nemůže předat jiný uživatel než jeho vlastník.");
     return false;
   }
   // Don't normalize approver when accountant is submitting someone else's order
@@ -5373,19 +5396,19 @@ async function submitOrderForApproval(order) {
     normalizeOrderApprover(order);
   }
   if (!order.approval?.approverUserId) {
-    alert("Vyber schvalovatele cestovního příkazu.");
+    appAlert("Vyber schvalovatele cestovního příkazu.");
     return false;
   }
   // Don't check self-approval when accountant is submitting someone else's order
   if (!order._editingAsAccountant && order.approval.approverUserId === currentUserId()) {
-    alert("Vlastní cestovní příkaz si nemůžeš schválit sám sobě.");
+    appAlert("Vlastní cestovní příkaz si nemůžeš schválit sám sobě.");
     return false;
   }
   const routeValidation = normalizeRouteLinesForSubmit(order);
   if (!routeValidation.ok) {
     activeTab = "settlement";
     render();
-    alert(routeValidation.message);
+    appAlert(routeValidation.message);
     return false;
   }
   if (routeValidation.lines.length !== order.routeLines.length) {
@@ -5403,7 +5426,7 @@ async function submitOrderForApproval(order) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      alert(submitErrorMessageSafe(payload.error, payload));
+      appAlert(submitErrorMessageSafe(payload.error, payload));
       return false;
     }
     const payload = await response.json().catch(() => ({}));
@@ -5420,7 +5443,7 @@ async function submitOrderForApproval(order) {
     await refreshNotificationBadge();
     return true;
   } catch {
-    alert("Předání ke schválení se nepodařilo.");
+    appAlert("Předání ke schválení se nepodařilo.");
     return false;
   }
 }
@@ -5871,6 +5894,175 @@ async function useAsBase(sampleId) {
  * @param {string} type - Type: 'info', 'success', 'warning', 'error'
  * @param {number} duration - Duration in milliseconds (default 5000, 0 = no auto-dismiss)
  */
+// ===== Dialogy aplikace (nahrazuji systemova okna alert / confirm / prompt) =====
+// Pouziva nativni <dialog>: drzi fokus uvnitr, Esc zavre, po zavreni vrati fokus zpet.
+// Vraci Promise: alert -> undefined, confirm -> true/false, prompt -> text nebo null (zruseno),
+// choose -> vybrana hodnota nebo null.
+
+function appDialog(options = {}) {
+  const {
+    title = "Upozornění",
+    message = "",
+    kind = "info",
+    confirmText = "OK",
+    cancelText = null,
+    danger = false,
+    input = null,
+    choices = null,
+  } = options;
+
+  return new Promise((resolve) => {
+    const previousFocus = document.activeElement;
+    const dialog = document.createElement("dialog");
+    dialog.className = `app-dialog app-dialog-${kind}`;
+    const titleId = `appDialogTitle${Date.now()}`;
+    const messageId = `${titleId}Msg`;
+    dialog.setAttribute("aria-labelledby", titleId);
+    if (message) dialog.setAttribute("aria-describedby", messageId);
+
+    const field = input
+      ? `<label class="app-dialog-field">
+           <span>${escapeHtml(input.label || "")}</span>
+           ${input.multiline
+             ? `<textarea rows="3" data-dialog-input>${escapeHtml(input.value || "")}</textarea>`
+             : `<input type="text" data-dialog-input value="${escapeHtml(input.value || "")}" />`}
+           <small class="app-dialog-error" data-dialog-error hidden></small>
+         </label>`
+      : "";
+    const choiceList = Array.isArray(choices) && choices.length
+      ? `<fieldset class="app-dialog-choices">
+           <legend class="visually-hidden">${escapeHtml(title)}</legend>
+           ${choices.map((choice, index) => `
+             <label class="app-dialog-choice">
+               <input type="radio" name="appDialogChoice" value="${index}" ${index === 0 ? "checked" : ""} />
+               <span>
+                 <strong>${escapeHtml(choice.label || "")}</strong>
+                 ${choice.description ? `<small>${escapeHtml(choice.description)}</small>` : ""}
+               </span>
+             </label>`).join("")}
+         </fieldset>`
+      : "";
+
+    dialog.innerHTML = `
+      <form method="dialog" class="app-dialog-body" novalidate>
+        <h2 id="${titleId}" class="app-dialog-title">${escapeHtml(title)}</h2>
+        ${message ? `<p id="${messageId}" class="app-dialog-message">${escapeHtml(message)}</p>` : ""}
+        ${choiceList}
+        ${field}
+        <div class="app-dialog-actions">
+          ${cancelText ? `<button type="button" class="secondary-btn" data-dialog-cancel>${escapeHtml(cancelText)}</button>` : ""}
+          <button type="submit" class="${danger ? "primary-btn app-dialog-danger" : "primary-btn"}" data-dialog-ok>${escapeHtml(confirmText)}</button>
+        </div>
+      </form>
+    `;
+    document.body.append(dialog);
+
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (previousFocus && typeof previousFocus.focus === "function" && document.contains(previousFocus)) {
+        previousFocus.focus({ preventScroll: true });
+      }
+      resolve(value);
+    };
+    const cancelValue = input || choices ? null : (cancelText ? false : undefined);
+
+    const form = dialog.querySelector("form");
+    const inputEl = dialog.querySelector("[data-dialog-input]");
+    const errorEl = dialog.querySelector("[data-dialog-error]");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (inputEl) {
+        const value = inputEl.value.trim();
+        if (input.required && !value) {
+          errorEl.textContent = input.requiredMessage || "Toto pole je povinné.";
+          errorEl.hidden = false;
+          inputEl.setAttribute("aria-invalid", "true");
+          inputEl.focus();
+          return;
+        }
+        finish(value);
+        return;
+      }
+      if (Array.isArray(choices) && choices.length) {
+        const picked = dialog.querySelector('input[name="appDialogChoice"]:checked');
+        finish(picked ? choices[Number(picked.value)].value : null);
+        return;
+      }
+      finish(cancelText ? true : undefined);
+    });
+    inputEl?.addEventListener("input", () => {
+      errorEl.hidden = true;
+      inputEl.removeAttribute("aria-invalid");
+    });
+    dialog.querySelector("[data-dialog-cancel]")?.addEventListener("click", () => finish(cancelValue));
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(cancelValue);
+    });
+
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    const firstFocus = inputEl || dialog.querySelector('input[name="appDialogChoice"]:checked') || dialog.querySelector(danger ? "[data-dialog-cancel]" : "[data-dialog-ok]") || dialog.querySelector("[data-dialog-ok]");
+    firstFocus?.focus();
+  });
+}
+
+function appAlert(message, options = {}) {
+  return appDialog({
+    title: options.title || "Upozornění",
+    message,
+    kind: options.kind || "warning",
+    confirmText: options.confirmText || "Rozumím",
+  });
+}
+
+function appConfirm(message, options = {}) {
+  return appDialog({
+    title: options.title || "Potvrzení",
+    message,
+    kind: options.danger ? "danger" : "info",
+    confirmText: options.confirmText || "Potvrdit",
+    cancelText: options.cancelText || "Zpět",
+    danger: Boolean(options.danger),
+  });
+}
+
+function appPrompt(label, options = {}) {
+  return appDialog({
+    title: options.title || label,
+    message: options.message || "",
+    kind: options.danger ? "danger" : "info",
+    confirmText: options.confirmText || "Potvrdit",
+    cancelText: options.cancelText || "Zpět",
+    danger: Boolean(options.danger),
+    input: {
+      label,
+      required: Boolean(options.required),
+      requiredMessage: options.requiredMessage,
+      multiline: Boolean(options.multiline),
+      value: options.value || "",
+    },
+  });
+}
+
+function appChoose(title, choices, options = {}) {
+  return appDialog({
+    title,
+    message: options.message || "",
+    kind: "info",
+    confirmText: options.confirmText || "Vybrat",
+    cancelText: options.cancelText || "Zpět",
+    choices,
+  });
+}
+
 function showToast(message, type = 'info', duration = 5000) {
   // Ensure toast container exists
   let container = document.getElementById('toastContainer');
@@ -6178,10 +6370,10 @@ function showTravelRequestSelectionDialog(requests) {
 
 async function deleteOrder(order) {
   if (!ownsOrder(order)) {
-    alert("Tento cestovní příkaz nepatří přihlášenému uživateli.");
+    appAlert("Tento cestovní příkaz nepatří přihlášenému uživateli.");
     return;
   }
-  const ok = confirm(`Smazat ${order.number}?`);
+  const ok = await appConfirm(`Opravdu smazat cestovní příkaz ${order.number}? Smazání nejde vrátit.`, { title: "Smazat cestovní příkaz", confirmText: "Smazat", danger: true });
   if (!ok) return;
 
   // If order has serverId, delete from server
@@ -6194,16 +6386,16 @@ async function deleteOrder(order) {
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
         if (error.error === "cannot_delete_non_draft") {
-          alert(`Nelze smazat příkaz ${order.number} - příkaz již není rozpracovaný (status: ${error.status}).`);
+          appAlert(`Nelze smazat příkaz ${order.number} - příkaz již není rozpracovaný (status: ${error.status}).`);
         } else if (error.error === "order_not_found") {
-          alert(`Příkaz ${order.number} nebyl nalezen na serveru.`);
+          appAlert(`Příkaz ${order.number} nebyl nalezen na serveru.`);
         } else {
-          alert(`Nepodařilo se smazat příkaz ${order.number} ze serveru.`);
+          appAlert(`Nepodařilo se smazat příkaz ${order.number} ze serveru.`);
         }
         return;
       }
     } catch (error) {
-      alert(`Chyba při mazání příkazu: ${error.message}`);
+      appAlert(`Chyba při mazání příkazu: ${error.message}`);
       return;
     }
   }
@@ -6234,7 +6426,7 @@ async function addAttachmentFiles(order, input) {
 
   for (const file of files) {
     if (file.size > 10 * 1024 * 1024) {
-      alert(`Soubor ${file.name} je větší než 10 MB.`);
+      appAlert(`Soubor ${file.name} je větší než 10 MB.`);
       continue;
     }
     const dataUrl = await fileToDataUrl(file);
@@ -7318,8 +7510,17 @@ async function decideApproval(action, approvalId) {
   const stage = String(approvalState.detail?.approval?.stage || "manager");
   let comment = "";
   if (action !== "approved") {
-    const promptLabel = action === "returned" ? "Důvod vrácení k doplnění:" : "Důvod zamítnutí:";
-    comment = prompt(promptLabel, "") || "";
+    const isReturn = action === "returned";
+    const answer = await appPrompt(isReturn ? "Důvod vrácení (uvidí ho žadatel)" : "Důvod zamítnutí (uvidí ho žadatel)", {
+      title: isReturn ? "Vrátit příkaz k doplnění" : "Zamítnout cestovní příkaz",
+      confirmText: isReturn ? "Vrátit k doplnění" : "Zamítnout",
+      danger: !isReturn,
+      multiline: true,
+      required: true,
+      requiredMessage: "Napiš důvod, bez něj to nejde.",
+    });
+    if (answer === null) return;
+    comment = answer;
     if (!comment.trim()) {
       approvalState.message = "Komentář je povinný.";
       renderApprovals();

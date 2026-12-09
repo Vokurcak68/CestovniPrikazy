@@ -3420,3 +3420,158 @@ body[data-app-mode]:not([data-app-mode="orders"]) .sidebar .filters {
     margin: 0;
   }
 }
+
+/* ===== Dialogy aplikace (misto systemovych oken prohlizece) ===== */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.app-dialog {
+  width: min(92vw, 480px);
+  max-height: min(86vh, 640px);
+  padding: 0;
+  border: 1px solid var(--oresi-gray-light);
+  border-top: 4px solid var(--oresi-blue);
+  border-radius: var(--radius);
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow: 0 24px 60px rgba(16, 43, 122, 0.25);
+  overflow: auto;
+}
+
+.app-dialog-danger-kind,
+.app-dialog.app-dialog-danger {
+  border-top-color: var(--oresi-red);
+}
+
+.app-dialog.app-dialog-warning {
+  border-top-color: var(--oresi-red);
+}
+
+.app-dialog::backdrop {
+  background: rgba(17, 17, 17, 0.45);
+}
+
+.app-dialog-body {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+}
+
+.app-dialog-title {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: var(--oresi-blue);
+}
+
+.app-dialog-message {
+  margin: 0;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.app-dialog-field {
+  display: grid;
+  gap: 6px;
+}
+
+.app-dialog-field textarea,
+.app-dialog-field input {
+  width: 100%;
+}
+
+.app-dialog-error {
+  color: var(--oresi-red);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.app-dialog-choices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.app-dialog-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--oresi-gray-light);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.app-dialog-choice:has(input:checked) {
+  border: 2px solid var(--oresi-blue);
+  background: var(--accent-soft);
+  padding: 9px 11px;
+}
+
+.app-dialog-choice input {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--oresi-blue);
+}
+
+.app-dialog-choice span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-dialog-choice small {
+  color: var(--oresi-gray);
+  font-size: 13px;
+}
+
+.app-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.app-dialog-actions .app-dialog-danger {
+  background: var(--oresi-red);
+  border-color: var(--oresi-red);
+}
+
+@media (max-width: 760px) {
+  .app-dialog {
+    width: calc(100vw - 24px);
+  }
+
+  .app-dialog-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  /* hlavni akce nahore, Zpet pod ni */
+  .app-dialog-actions [data-dialog-ok] {
+    order: 1;
+  }
+
+  .app-dialog-actions [data-dialog-cancel] {
+    order: 2;
+  }
+
+  .app-dialog-actions button {
+    width: 100%;
+    min-height: 48px;
+  }
+}
