@@ -3575,3 +3575,136 @@ body[data-app-mode]:not([data-app-mode="orders"]) .sidebar .filters {
     min-height: 48px;
   }
 }
+
+/* ===== Jednotne stavy obrazovek ===== */
+.state-block {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 20px;
+  background: #ffffff;
+  border: 1px solid var(--oresi-gray-light);
+  border-left: 4px solid var(--oresi-gray-light);
+  border-radius: var(--radius);
+}
+
+.state-block.state-compact {
+  padding: 14px;
+}
+
+.state-block.state-empty {
+  border-left-color: var(--oresi-blue);
+}
+
+.state-block.state-success {
+  border-left-color: var(--ok);
+}
+
+.state-block.state-error {
+  border-left-color: var(--oresi-red);
+  background: #FBEAE6;
+}
+
+.state-block.state-loading {
+  border-left-color: var(--oresi-gray-light);
+}
+
+.state-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--oresi-blue);
+}
+
+.state-error .state-title {
+  color: #8C1A04;
+}
+
+.state-success .state-title {
+  color: var(--ok);
+}
+
+.state-text {
+  margin: 0;
+  color: var(--oresi-gray);
+  max-width: 60ch;
+  line-height: 1.5;
+}
+
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.state-skeleton {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.state-skeleton span {
+  display: block;
+  height: 12px;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, #ECECEC 0%, #F7F7F7 50%, #ECECEC 100%);
+  background-size: 200% 100%;
+  animation: state-shimmer 1.2s ease-in-out infinite;
+}
+
+.state-skeleton span:nth-child(2) { width: 80%; }
+.state-skeleton span:nth-child(3) { width: 55%; }
+
+@keyframes state-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-skeleton span { animation: none; }
+}
+
+.empty-state {
+  min-height: 0;
+  display: block;
+  text-align: left;
+  padding: 0;
+}
+
+.empty-state .state-block {
+  max-width: 640px;
+}
+
+/* stav limitu dopravneho v seznamu ke schvaleni */
+.approval-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.status-pill.limit-over {
+  background: #FBEAE6;
+  color: var(--oresi-red);
+}
+
+.status-pill.limit-ok {
+  background: #E3F1E8;
+  color: var(--ok);
+}
+
+.status-pill.limit-none {
+  background: var(--oresi-gray-lighter);
+  color: var(--oresi-gray);
+}
+
+@media (max-width: 760px) {
+  .state-actions {
+    display: grid;
+    width: 100%;
+  }
+
+  .state-actions button {
+    width: 100%;
+  }
+}

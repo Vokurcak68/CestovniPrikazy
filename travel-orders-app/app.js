@@ -625,10 +625,86 @@ function claimLegacyOrdersForCurrentUser() {
   return changed;
 }
 
+// ===== Jednotne stavy obrazovek: nacitani, prazdno, chyba, informace =====
+function stateBlock({ kind = "empty", title = "", text = "", actions = "", compact = false } = {}) {
+  const role = kind === "error" ? "alert" : "status";
+  const skeleton = kind === "loading"
+    ? `<div class="state-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>`
+    : "";
+  return `
+    <div class="state-block state-${kind} ${compact ? "state-compact" : ""}" role="${role}">
+      ${skeleton}
+      ${title ? `<p class="state-title">${escapeHtml(title)}</p>` : ""}
+      ${text ? `<p class="state-text">${escapeHtml(text)}</p>` : ""}
+      ${actions ? `<div class="state-actions">${actions}</div>` : ""}
+    </div>
+  `;
+}
+
+function retryButton(label = "Zkusit znovu") {
+  return `<button type="button" class="secondary-btn" data-state-action="retry">${escapeHtml(label)}</button>`;
+}
+
+const LOADING_TITLES = {
+  orders: "Načítám cestovní příkazy…",
+  requests: "Načítám žádosti…",
+  approvals: "Načítám schvalování…",
+  admin: "Načítám uživatele…",
+  profile: "Načítám profil…",
+  samples: "Načítám vzory…",
+};
+
+function showLoadingState(mode) {
+  els.empty.hidden = true;
+  els.form.hidden = false;
+  els.list.innerHTML = stateBlock({ kind: "loading", compact: true });
+  els.form.innerHTML = `<div class="detail-column">${stateBlock({ kind: "loading", title: LOADING_TITLES[mode] || "Načítám…" })}</div>`;
+}
+
+async function createOrderFromPickedRequest() {
+  const item = await pickApprovedRequestForNewOrder();
+  if (!item) return;
+  const order = createOrderFromRequest(item);
+  state.orders.unshift(order);
+  state.selectedId = order.id;
+  saveState();
+  queueDraftSync(order, true);
+  appMode = "orders";
+  render();
+  resetViewportScroll();
+  showToast(`Cestovní příkaz založen k cestě ${item.destination || item.requestNo || ""}.`, "success", 6000);
+}
+
+async function handleStateAction(action) {
+  if (action === "retry") {
+    await setMode(appMode);
+  } else if (action === "create-order") {
+    await createOrderFromPickedRequest();
+  } else if (action === "new-request") {
+    await setMode("requests");
+    requestState.selectedId = null;
+    requestState.draft = null;
+    renderRequests();
+  } else if (action === "clear-filter") {
+    els.search.value = "";
+    els.statusFilter.value = "all";
+    render();
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-state-action]");
+  if (!button) return;
+  event.preventDefault();
+  handleStateAction(button.dataset.stateAction);
+});
+
 async function setMode(mode) {
   if (!canAccessMode(mode)) return;
 
   appMode = mode;
+  // Kratke nacitani nebliká; pri delsim (nad 250 ms) se ukaze stav "Nacitam…".
+  const loadingTimer = window.setTimeout(() => showLoadingState(mode), 250);
   try {
     if (mode === "requests") {
       await loadMyTravelRequests(true);
@@ -645,8 +721,10 @@ async function setMode(mode) {
     if (mode === "profile") await loadProfileData();
   } catch (error) {
     if (mode === "approvals") {
-      approvalState.message = "Schvalování se nepodařilo načíst, zkus obnovit stránku.";
+      approvalState.loadError = true;
     }
+  } finally {
+    window.clearTimeout(loadingTimer);
   }
   render();
   resetViewportScroll();
@@ -1215,7 +1293,8 @@ async function loadMyTravelRequests(force = false) {
     if (!response.ok) {
       requestState.items = [];
       requestState.loaded = true;
-      requestState.message = "Žádosti se nepodařilo načíst.";
+      requestState.loadError = true;
+      requestState.message = "";
       return;
     }
     requestState.items = Array.isArray(payload) ? payload : [];
@@ -1224,11 +1303,13 @@ async function loadMyTravelRequests(force = false) {
       requestState.selectedId = requestState.items[0]?.id || null;
     }
     requestState.loaded = true;
+    requestState.loadError = false;
     requestState.message = "";
   } catch {
     requestState.items = [];
     requestState.loaded = true;
-    requestState.message = "Žádosti se nepodařilo načíst.";
+    requestState.loadError = true;
+    requestState.message = "";
   }
 }
 
@@ -1463,7 +1544,9 @@ function renderRequests() {
           <span class="order-list-meta">${escapeHtml(r.destination || "")}</span>
           <span class="order-list-meta">${escapeHtml(requestDateValue(r.startAt || ""))} - ${escapeHtml(requestDateValue(r.endAt || ""))}</span>
         </button>
-      `).join("") || `<p class="note">Zatím nemáš žádné žádosti.</p>`}
+      `).join("") || (requestState.loadError
+        ? stateBlock({ kind: "error", title: "Žádosti se nepodařilo načíst.", actions: retryButton(), compact: true })
+        : stateBlock({ kind: "empty", title: "Zatím nemáš žádnou žádost.", text: "Cesta začíná žádostí o vycestování. Po schválení z ní založíš cestovní příkaz.", compact: true }))}
     </div>
   `;
 
@@ -1538,9 +1621,10 @@ async function loadAdminData() {
     apiFetch("/api/admin/users"),
   ]);
   if (!optionsResponse.ok || !usersResponse.ok) {
-    adminState.message = "Nepodařilo se načíst správu uživatelů.";
+    adminState.loadError = true;
     return;
   }
+  adminState.loadError = false;
   adminState.options = await optionsResponse.json();
   const usersPayload = await usersResponse.json();
   adminState.users = usersPayload.users || [];
@@ -1589,6 +1673,7 @@ function renderAdmin() {
         </div>
       </div>
       ${adminState.message ? `<p class="inline-message">${escapeHtml(adminState.message)}</p>` : ""}
+      ${adminState.loadError ? stateBlock({ kind: "error", title: "Uživatele se nepodařilo načíst.", text: "Zkontroluj připojení a zkus to znovu.", actions: retryButton() }) : ""}
       ${adminUserSection(selected)}
       ${adminSyncSection()}
     </div>
@@ -2649,9 +2734,10 @@ async function loadApprovalData() {
     approvalState.requests = Array.isArray(requests) ? requests : [];
     approvalState.notifications = normalizeApprovalNotifications(notifications || {});
     approvalState.loaded = true;
+    approvalState.loadError = !dashboardResponse.ok && !requestsResponse.ok;
     approvalState.message =
-      !dashboardResponse.ok || !notificationsResponse.ok || !requestsResponse.ok
-        ? "Cast schvalovacich dat se nepodarilo nacist."
+      !approvalState.loadError && (!dashboardResponse.ok || !notificationsResponse.ok || !requestsResponse.ok)
+        ? "Část schvalovacích dat se nepodařilo načíst. Zkus Obnovit."
         : "";
     updateApprovalBadge(approvalState.summary.pending_count);
   } catch {
@@ -2660,7 +2746,8 @@ async function loadApprovalData() {
     approvalState.requests = [];
     approvalState.notifications = { badge: { unread_count: 0, failed_count: 0 }, items: [] };
     approvalState.loaded = true;
-    approvalState.message = "Nepodarilo se nacist schvalovani.";
+    approvalState.loadError = true;
+    approvalState.message = "";
     updateApprovalBadge(0);
   }
 }
@@ -3168,6 +3255,11 @@ function renderApprovals() {
         </div>
       </div>
       ${approvalState.message ? `<p class="inline-message">${escapeHtml(approvalState.message)}</p>` : ""}
+      ${approvalState.loadError
+        ? stateBlock({ kind: "error", title: "Schvalování se nepodařilo načíst.", text: "Zkontroluj připojení a zkus to znovu.", actions: retryButton() })
+        : !requests.length && !orders.length && !approvalState.detail
+          ? stateBlock({ kind: "success", title: "Nic nečeká na tvé schválení.", text: "Nové žádosti a cestovní příkazy se tu objeví a dostaneš o nich e-mail.", actions: `<button type="button" class="secondary-btn" data-approval-action="refresh">Obnovit</button>` })
+          : ""}
       <section class="order-overview">
         <div class="overview-main">
           <span class="overview-label">Fronta schvalovatele</span>
@@ -3182,6 +3274,7 @@ function renderApprovals() {
         </div>
       </section>
       ${approvalState.detail ? approvalDetailSection(approvalState.detail) : ""}
+      ${requests.length || orders.length || approvalState.loadError ? `
       <section class="section">
         <div class="section-header">
           <h3>Žádosti o vycestování</h3>
@@ -3199,6 +3292,7 @@ function renderApprovals() {
           ${orders.length ? orders.map(approvalCard).join("") : `<p class="note">Teď tu není žádný cestovní příkaz ke schválení.</p>`}
         </div>
       </section>
+      ` : ""}
     </div>
   `;
 }
@@ -3361,6 +3455,17 @@ function sampleRouteRows(lines) {
   }).join("");
 }
 
+function approvalLimitPill(item) {
+  if (!item || item.max_transport_amount === undefined) return "";
+  if (!hasTransportLimit(item.max_transport_amount)) {
+    return `<span class="status-pill limit-none">Bez limitu dopravného</span>`;
+  }
+  const over = Number(item.transport_amount || 0) - Number(item.max_transport_amount);
+  return over > 0.005
+    ? `<span class="status-pill limit-over">Dopravné nad limit o ${escapeHtml(formatCurrency(over))}</span>`
+    : `<span class="status-pill limit-ok">Dopravné v limitu</span>`;
+}
+
 function approvalCard(item) {
   const stage = String(item.stage || "manager");
   const stageLabel = stage === "accounting" ? "Kontrola účetní" : "Finální schválení";
@@ -3368,7 +3473,7 @@ function approvalCard(item) {
     <article class="approval-card ${approvalState.selectedApprovalId === item.approval_request_id ? "active" : ""}">
       <div>
         <span class="route-index">${escapeHtml(item.order_no)}</span>
-        <p><span class="status-pill status-submitted">${escapeHtml(stageLabel)}</span></p>
+        <p class="approval-pills"><span class="status-pill status-submitted">${escapeHtml(stageLabel)}</span>${approvalLimitPill(item)}</p>
         <h3>${escapeHtml(item.purpose || "Bez účelu")}</h3>
         <p>${escapeHtml(item.requester_name || "Neznámý žadatel")} · ${escapeHtml(item.destination || "Bez místa")}</p>
       </div>
@@ -3721,7 +3826,10 @@ function renderList() {
   els.list.innerHTML = "";
 
   if (!orders.length) {
-    els.list.innerHTML = `<p class="note">Žádné položky pro aktuální filtr.</p>`;
+    const filtered = visibleOrders().length > 0;
+    els.list.innerHTML = filtered
+      ? stateBlock({ kind: "empty", title: "Žádný příkaz neodpovídá hledání.", actions: `<button type="button" class="secondary-btn" data-state-action="clear-filter">Zrušit filtr</button>`, compact: true })
+      : stateBlock({ kind: "empty", title: "Zatím nemáš žádný cestovní příkaz.", compact: true });
     return;
   }
 
@@ -6084,6 +6192,9 @@ function showToast(message, type = 'info', duration = 5000) {
   // Create toast element
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
+  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  if (type === 'error') duration = 0;
+  else if (duration > 0 && duration < 6000) duration = 6000;
   toast.innerHTML = `
     <div class="toast-icon">${icons[type] || icons.info}</div>
     <div class="toast-content">

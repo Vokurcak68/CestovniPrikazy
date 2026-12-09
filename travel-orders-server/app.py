@@ -1462,9 +1462,14 @@ def approver_dashboard():
           v.balance_rounded,
           v.requested_at,
           v.due_at,
-          v.is_overdue
+          v.is_overdue,
+          COALESCE(tot.transport_amount, 0) AS transport_amount,
+          req.max_transport_amount
         FROM travel.v_approver_pending_orders v
         LEFT JOIN travel.approval_request ar ON ar.id = v.approval_request_id
+        LEFT JOIN travel.travel_order ord ON ord.id = v.travel_order_id
+        LEFT JOIN travel.travel_order_total tot ON tot.travel_order_id = v.travel_order_id
+        LEFT JOIN travel.travel_request req ON req.id = ord.travel_request_id
         WHERE v.approver_user_id = :'user_id'::uuid
           AND v.item_type = 'order'
         ORDER BY is_overdue DESC, due_at NULLS LAST, requested_at
