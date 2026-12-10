@@ -6172,7 +6172,7 @@ def return_travel_order_to_draft(travel_order_id):
             helios_exported_at = NULL,
             updated_at = now()
         WHERE o.id = (SELECT id FROM target)
-          AND (SELECT status FROM target) IN ('approved', 'submitted', 'rejected')
+          AND (SELECT status FROM target) IN ('approved', 'preapproved', 'submitted', 'rejected')
           AND COALESCE((SELECT export_status FROM target), '') <> 'exported'
           AND (SELECT helios_document_id FROM target) IS NULL
         RETURNING o.id, o.order_no, o.status::text AS status, o.export_status::text AS export_status, o.updated_at
@@ -6205,7 +6205,7 @@ def return_travel_order_to_draft(travel_order_id):
         'updated', EXISTS (SELECT 1 FROM updated),
         'invalidStatus', EXISTS (
           SELECT 1 FROM target
-          WHERE status NOT IN ('approved', 'submitted', 'rejected')
+          WHERE status NOT IN ('approved', 'preapproved', 'submitted', 'rejected')
         ),
         'imported', EXISTS (
           SELECT 1 FROM target
@@ -6368,12 +6368,26 @@ def approval_decision(approval_request_id):
     owner_user_id = str(selected.get("owner_user_id") or "")
     order_no = str(selected.get("order_no") or "")
 
-    if stage == "accounting":
-        if action not in {"approved", "returned"}:
-            return jsonify({"error": "invalid_action_for_accounting"}), 400
-        if action == "returned" and not comment:
-            return jsonify({"error": "missing_return_comment"}), 400
+    # Kroky: kontrola ucetni -> predschvaleni vedoucim -> definitivni schvaleni (teprve pak Helios).
+    allowed_actions = {
+        "accounting": {"approved", "returned"},
+        "manager": {"approved", "returned", "rejected"},
+        "final": {"approved", "returned", "rejected"},
+    }
+    if action not in allowed_actions.get(stage, set()):
+        return jsonify({"error": f"invalid_action_for_{stage}"}), 400
+    if action == "returned" and not comment:
+        return jsonify({"error": "missing_return_comment"}), 400
+    if action == "rejected" and not comment:
+        return jsonify({"error": "missing_rejection_reason"}), 400
 
+    if action == "returned":
+        return approval_return_to_owner(approval_request_id, stage, comment, owner_user_id, order_no)
+
+    if stage == "manager" and action == "approved":
+        return approval_preapprove(approval_request_id, comment, owner_user_id, order_no)
+
+    if stage == "accounting":
         if action == "approved":
             manager_user_id = str(selected.get("final_approver_user_id") or "").strip()
             if not valid_uuid(manager_user_id):
@@ -6459,68 +6473,7 @@ def approval_decision(approval_request_id):
             result["emailNextApproverSent"] = email_sent
             return jsonify({"decision": result})
 
-        result = run_psql_json(
-            """
-            WITH decided AS (
-              UPDATE travel.approval_request
-              SET status = 'returned',
-                  decided_at = now(),
-                  decision_comment = NULLIF(:'comment', ''),
-                  rejection_reason = NULLIF(:'comment', '')
-              WHERE id = :'approval_request_id'::uuid
-              RETURNING travel_order_id
-            ),
-            cancelled_pending AS (
-              UPDATE travel.approval_request ar
-              SET status = 'cancelled',
-                  decided_at = COALESCE(ar.decided_at, now()),
-                  decision_comment = COALESCE(ar.decision_comment, 'Vráceno účetní k doplnění.')
-              WHERE ar.travel_order_id = (SELECT travel_order_id FROM decided)
-                AND ar.status = 'pending'
-                AND ar.id <> :'approval_request_id'::uuid
-              RETURNING id
-            ),
-            order_update AS (
-              UPDATE travel.travel_order
-              SET status = 'draft',
-                  current_approver_user_id = NULL,
-                  export_status = 'not_ready',
-                  updated_at = now()
-              WHERE id = (SELECT travel_order_id FROM decided)
-              RETURNING id, order_no, owner_user_id
-            )
-            SELECT to_jsonb(t)::text
-            FROM (
-              SELECT
-                (SELECT id::text FROM order_update) AS travel_order_id,
-                (SELECT order_no FROM order_update) AS order_no,
-                (SELECT owner_user_id::text FROM order_update) AS owner_user_id,
-                (SELECT count(*) FROM cancelled_pending) AS cancelled_pending_count
-            ) t;
-            """,
-            {"approval_request_id": approval_request_id, "comment": comment},
-        ) or {}
-        if not result.get("travel_order_id"):
-            return jsonify({"error": "approval_transition_failed"}), 400
-
-        owner = get_user_contact(owner_user_id)
-        to_email = str(owner.get("email") or "").strip()
-        email_sent = False
-        if to_email:
-            email_sent, _ = send_app_email(
-                to_email,
-                f"Cestovní příkaz vrácen účetní: {order_no}",
-                f"{email_greeting(owner)}\n\ncestovní příkaz {order_no} byl vrácen účetní k doplnění.\nDůvod: {comment}\n",
-            )
-        result["emailOwnerSent"] = email_sent
-        return jsonify({"decision": result})
-
-    # manager stage
-    if action not in {"approved", "rejected"}:
-        return jsonify({"error": "invalid_action_for_manager"}), 400
-    if action == "rejected" and not comment:
-        return jsonify({"error": "missing_rejection_reason"}), 400
-
+    # definitivni schvaleni (final) nebo zamitnuti (manager/final)
     status_map = {"approved": "approved", "rejected": "rejected"}
     result = run_psql_json(
         """
@@ -6532,6 +6485,16 @@ def approval_decision(approval_request_id):
               rejection_reason = CASE WHEN :'action' = 'rejected' THEN NULLIF(:'comment', '') ELSE NULL END
           WHERE ar.id = :'approval_request_id'::uuid
           RETURNING ar.travel_order_id
+        ),
+        cancelled_others AS (
+          UPDATE travel.approval_request other
+          SET status = 'cancelled',
+              decided_at = COALESCE(other.decided_at, now()),
+              decision_comment = COALESCE(other.decision_comment, 'Rozhodnuto jiným schvalovatelem.')
+          WHERE other.travel_order_id = (SELECT travel_order_id FROM decided)
+            AND other.status = 'pending'
+            AND other.id <> :'approval_request_id'::uuid
+          RETURNING other.id
         ),
         changed_order AS (
           UPDATE travel.travel_order o
@@ -6568,7 +6531,7 @@ def approval_decision(approval_request_id):
     to_email = str(owner.get("email") or "").strip()
     email_sent = False
     if to_email:
-        text = "schválen" if action == "approved" else f"zamítnut. Důvod: {comment}"
+        text = "definitivně schválen" if action == "approved" else f"zamítnut. Důvod: {comment}"
         email_sent, _ = send_app_email(
             to_email,
             f"Rozhodnutí o cestovním příkazu: {order_no}",
@@ -6582,6 +6545,168 @@ def approval_decision(approval_request_id):
             )
         except Exception as exc:
             result["helios_staging_sync"] = {"ok": False, "error": str(exc)}
+    return jsonify({"decision": result})
+
+
+def approval_return_to_owner(approval_request_id: str, stage: str, comment: str, owner_user_id: str, order_no: str):
+    """Vraceni prikazu zadateli k doplneni (z kteréhokoli kroku schvalovani)."""
+    who = {"accounting": "účetní", "manager": "vedoucí", "final": "definitivní schvalovatel"}.get(stage, "schvalovatel")
+    result = run_psql_json(
+        """
+        WITH decided AS (
+          UPDATE travel.approval_request
+          SET status = 'returned',
+              decided_at = now(),
+              decision_comment = NULLIF(:'comment', ''),
+              rejection_reason = NULLIF(:'comment', '')
+          WHERE id = :'approval_request_id'::uuid
+          RETURNING travel_order_id
+        ),
+        cancelled_pending AS (
+          UPDATE travel.approval_request ar
+          SET status = 'cancelled',
+              decided_at = COALESCE(ar.decided_at, now()),
+              decision_comment = COALESCE(ar.decision_comment, 'Vráceno k doplnění.')
+          WHERE ar.travel_order_id = (SELECT travel_order_id FROM decided)
+            AND ar.status = 'pending'
+            AND ar.id <> :'approval_request_id'::uuid
+          RETURNING id
+        ),
+        order_update AS (
+          UPDATE travel.travel_order
+          SET status = 'draft',
+              current_approver_user_id = NULL,
+              export_status = 'not_ready',
+              updated_at = now()
+          WHERE id = (SELECT travel_order_id FROM decided)
+          RETURNING id, order_no, owner_user_id
+        )
+        SELECT to_jsonb(t)::text
+        FROM (
+          SELECT
+            (SELECT id::text FROM order_update) AS travel_order_id,
+            (SELECT order_no FROM order_update) AS order_no,
+            (SELECT owner_user_id::text FROM order_update) AS owner_user_id,
+            (SELECT count(*) FROM cancelled_pending) AS cancelled_pending_count
+        ) t;
+        """,
+        {"approval_request_id": approval_request_id, "comment": comment},
+    ) or {}
+    if not result.get("travel_order_id"):
+        return jsonify({"error": "approval_transition_failed"}), 400
+
+    owner = get_user_contact(owner_user_id)
+    to_email = str(owner.get("email") or "").strip()
+    email_sent = False
+    if to_email:
+        email_sent, _ = send_app_email(
+            to_email,
+            f"Cestovní příkaz vrácen k doplnění: {order_no}",
+            f"{email_greeting(owner)}\n\ncestovní příkaz {order_no} vrátil(a) {who} k doplnění.\nDůvod: {comment}\n",
+        )
+    result["emailOwnerSent"] = email_sent
+    return jsonify({"decision": result})
+
+
+def final_approver_ids(owner_user_id: str, exclude_user_id: str) -> list[str]:
+    """Aktivni definitivni schvalovatele; ne zadatel a ne ten, kdo prikaz predschvalil (ctyri oci)."""
+    rows = run_psql_json(
+        """
+        SELECT COALESCE(jsonb_agg(DISTINCT u.id::text), '[]'::jsonb)::text
+        FROM travel.app_user u
+        JOIN travel.user_role ur ON ur.user_id = u.id
+        JOIN travel.role r ON r.id = ur.role_id AND r.code = 'final_approver'
+        WHERE u.is_active
+          AND u.id <> :'owner_user_id'::uuid
+          AND u.id <> :'exclude_user_id'::uuid
+        """,
+        {"owner_user_id": owner_user_id, "exclude_user_id": exclude_user_id},
+    )
+    return [str(x) for x in (rows or [])]
+
+
+def approval_preapprove(approval_request_id: str, comment: str, owner_user_id: str, order_no: str):
+    """Vedouci prikaz predschvali; ukol dostanou vsichni definitivni schvalovatele, rozhodne prvni z nich."""
+    manager_user_id = request.current_user["user_id"]
+    finals = final_approver_ids(owner_user_id, manager_user_id)
+    if not finals:
+        return jsonify({"error": "missing_final_approver_role"}), 409
+    result = run_psql_json(
+        """
+        WITH decided AS (
+          UPDATE travel.approval_request
+          SET status = 'approved',
+              decided_at = now(),
+              decision_comment = NULLIF(:'comment', '')
+          WHERE id = :'approval_request_id'::uuid
+            AND status = 'pending'
+          RETURNING travel_order_id
+        ),
+        final_requests AS (
+          INSERT INTO travel.approval_request(
+            travel_order_id, step_no, approver_user_id, status, requested_at, due_at, stage
+          )
+          SELECT (SELECT travel_order_id FROM decided), 3, f.id::uuid, 'pending', now(), now() + interval '2 days', 'final'
+          FROM jsonb_array_elements_text(:'finals'::jsonb) AS f(id)
+          WHERE EXISTS (SELECT 1 FROM decided)
+          ON CONFLICT (travel_order_id, step_no, approver_user_id) DO UPDATE
+          SET status = 'pending',
+              requested_at = now(),
+              due_at = now() + interval '2 days',
+              decided_at = NULL,
+              decision_comment = NULL,
+              rejection_reason = NULL,
+              stage = 'final'
+          RETURNING id
+        ),
+        order_update AS (
+          UPDATE travel.travel_order
+          SET status = 'preapproved',
+              current_approver_user_id = NULL,
+              export_status = 'not_ready',
+              updated_at = now()
+          WHERE id = (SELECT travel_order_id FROM decided)
+          RETURNING id, order_no
+        )
+        SELECT to_jsonb(t)::text
+        FROM (
+          SELECT
+            (SELECT id::text FROM order_update) AS travel_order_id,
+            (SELECT order_no FROM order_update) AS order_no,
+            (SELECT count(*) FROM final_requests) AS final_approval_count
+        ) t;
+        """,
+        {
+            "approval_request_id": approval_request_id,
+            "comment": comment,
+            "finals": json.dumps(finals),
+        },
+    ) or {}
+    if not result.get("travel_order_id"):
+        return jsonify({"error": "approval_transition_failed"}), 400
+
+    manager_name = str(request.current_user.get("display_name") or "vedoucí")
+    link = (APP_BASE_URL or request.url_root).rstrip("/") + "/approvals"
+    sent = 0
+    for final_id in finals:
+        contact = get_user_contact(final_id)
+        to_email = str(contact.get("email") or "").strip()
+        if to_email:
+            ok, _ = send_app_email(
+                to_email,
+                f"Cestovní příkaz k definitivnímu schválení: {order_no}",
+                f"{email_greeting(contact)}\n\ncestovní příkaz {order_no} předschválil(a) {manager_name} a čeká na vaše definitivní schválení.\nOdkaz: {link}\n",
+            )
+            sent += 1 if ok else 0
+    owner = get_user_contact(owner_user_id)
+    owner_email = str(owner.get("email") or "").strip()
+    if owner_email:
+        send_app_email(
+            owner_email,
+            f"Cestovní příkaz předschválen: {order_no}",
+            f"{email_greeting(owner)}\n\nváš cestovní příkaz {order_no} předschválil(a) {manager_name}. Teď čeká na definitivní schválení.\n",
+        )
+    result["emailFinalApproversSent"] = sent
     return jsonify({"decision": result})
 
 

@@ -5,9 +5,10 @@ const LAST_LOGIN_KEY = "travelOrders.lastLogin";
 const STATUS_OPTIONS = [
   { value: "draft", label: "Rozpracováno" },
   { value: "submitted", label: "Ke schválení" },
+  { value: "preapproved", label: "Předschváleno" },
   { value: "returned", label: "Vráceno k doplnění" },
   { value: "approved", label: "Schváleno" },
-  { value: "imported", label: "Naimportováno" },
+  { value: "imported", label: "Předáno do účetnictví" },
   { value: "settlement", label: "Vyúčtování" },
   { value: "closed", label: "Uzavřeno" },
   { value: "rejected", label: "Zamítnuto" },
@@ -21,9 +22,9 @@ const TRANSPORT_OPTIONS = {
 };
 
 const SEGMENT_TYPE_OPTIONS = {
-  private: "Soukromý",
-  domestic: "Tuzemský",
-  foreign: "Zahraniční",
+  private: "Soukromá část",
+  domestic: "V Česku",
+  foreign: "V zahraničí",
 };
 
 const FUEL_OPTIONS = {
@@ -47,7 +48,7 @@ const DOCUMENT_KIND_OPTIONS = {
 };
 
 const EXPENSE_KIND_OPTIONS = {
-  fuel: "PHM / nabíjení",
+  fuel: "Palivo / nabíjení",
   fare: "Jízdné",
   lodging: "Ubytování",
   parking: "Parkovné",
@@ -265,7 +266,7 @@ async function init() {
 // Kdo schvaluje a nema vlastni prikazy, zacne tam, kde na nej neco ceka.
 async function openApprovalsIfWaiting() {
   if (!API_ENABLED || !currentUser || appMode !== "orders") return;
-  if (!(can("approver") || can("accountant"))) return;
+  if (!(can("approver") || can("accountant") || can("final_approver"))) return;
   if (visibleOrders().length) return;
   await refreshNotificationBadge();
   const waiting = Number(approvalState.summary?.pending_count || 0) + (approvalState.requests || []).length;
@@ -507,9 +508,10 @@ function approvalDecisionMessage_legacy1(action, decision = {}, stage = "manager
 function approvalDecisionErrorMessage_legacy1(code = "", stage = "manager") {
   if (code === "invalid_action_for_accounting") return "V účetní fázi lze jen schválit nebo vrátit k doplnění.";
   if (code === "missing_return_comment") return "U vrácení k doplnění je povinný komentář.";
-  if (code === "invalid_action_for_manager") return "Ve finální fázi lze jen schválit nebo zamítnout.";
+  if (code === "invalid_action_for_manager" || code === "invalid_action_for_final") return "Tuhle akci v tomto kroku schválení nejde provést.";
   if (code === "missing_rejection_reason") return "U zamítnutí je povinný důvod.";
-  if (code === "missing_final_approver") return "U zaměstnance chybí finální schvalovatel.";
+  if (code === "missing_final_approver") return "U zaměstnance chybí vedoucí, který příkaz předschválí.";
+  if (code === "missing_final_approver_role") return "Není nastavený žádný definitivní schvalovatel (kromě tebe a žadatele). Správce ho musí přidat v Uživatelích (role Definitivní schvalovatel).";
   if (code === "approval_not_found") return "Schvalovací úkol nebyl nalezen nebo už byl vyřízen.";
   if (stage === "accounting") return "Rozhodnutí účetní se nepodařilo uložit.";
   return "Rozhodnutí se nepodařilo uložit.";
@@ -541,7 +543,7 @@ function can(role) {
 function canAccessMode(mode) {
   if (mode === "requests") return API_ENABLED && Boolean(currentUser);
   if (mode === "admin") return can("admin");
-  if (mode === "approvals") return can("approver") || can("admin") || can("accountant");
+  if (mode === "approvals") return can("approver") || can("admin") || can("accountant") || can("final_approver");
   if (mode === "profile") return API_ENABLED && Boolean(currentUser);
   if (mode === "samples") return API_ENABLED && Boolean(currentUser);
   return true;
@@ -1255,7 +1257,7 @@ function updateUserChrome() {
   els.ordersMode.hidden = can("accountant") && !can("admin");
   if (els.requestsMode) els.requestsMode.hidden = !API_ENABLED || !currentUser;
   els.profileMode.hidden = !API_ENABLED || !currentUser;
-  els.approvalsMode.hidden = !API_ENABLED || !(can("approver") || can("admin") || can("accountant"));
+  els.approvalsMode.hidden = !API_ENABLED || !(can("approver") || can("admin") || can("accountant") || can("final_approver"));
   els.adminMode.hidden = !API_ENABLED || !can("admin");
   els.samplesMode.hidden = !API_ENABLED || !currentUser;
 
@@ -1327,7 +1329,7 @@ function ensureRequestsModeButton() {
   btn.type = "button";
   btn.className = "icon-text-btn mode-btn";
   btn.hidden = true;
-  btn.title = "Žádosti o vycestování";
+  btn.title = "Žádosti o cestu";
   btn.innerHTML = `<span aria-hidden="true">✉</span><span>Žádosti</span>`;
   nav.insertBefore(btn, els.approvalsMode || els.profileMode || els.adminMode || els.printBtn);
   els.requestsMode = btn;
@@ -1649,14 +1651,14 @@ function renderRequests() {
         </button>
       `).join("") || (requestState.loadError
         ? stateBlock({ kind: "error", title: "Žádosti se nepodařilo načíst.", actions: retryButton(), compact: true })
-        : stateBlock({ kind: "empty", title: "Zatím nemáš žádnou žádost.", text: "Cesta začíná žádostí o vycestování. Po schválení z ní založíš cestovní příkaz.", compact: true }))}
+        : stateBlock({ kind: "empty", title: "Zatím nemáš žádnou žádost.", text: "Cesta začíná žádostí o cestu. Po schválení z ní založíš cestovní příkaz.", compact: true }))}
     </div>
   `;
 
   els.form.innerHTML = `
     <div class="detail-column">
       <div class="form-header">
-        <div><h2>Žádost o vycestování</h2></div>
+        <div><h2>Žádost o cestu</h2></div>
         <div class="header-actions">
           ${selected.status === "approved" && !hasExistingOrder ? `<button type="button" class="primary-btn" data-request-action="create-order">+ Založit cestovní příkaz</button>` : ""}
           ${hasExistingOrder ? `<p class="note">Cestovní příkaz již existuje</p>` : ""}
@@ -2074,7 +2076,7 @@ function adminVehicleCard(vehicle, index) {
         ${adminVehicleField("Tovární značka / typ", "brand", vehicle.brand || "")}
         ${adminVehicleField("SPZ", "plate", vehicle.plate || "")}
         ${adminVehicleField("Obsah motoru", "engine_volume", vehicle.engine_volume || "", "number", "1")}
-        ${adminVehicleSelect("Druh PHM", "fuel_type", vehicle.fuel_type || "ba95", adminState.options.fuelTypes || fuelAdminOptions())}
+        ${adminVehicleSelect("Druh paliva", "fuel_type", vehicle.fuel_type || "ba95", adminState.options.fuelTypes || fuelAdminOptions())}
         ${adminVehicleField("Spotřeba na 100 km", "consumption", vehicle.consumption || "", "number", "0.01")}
         ${adminVehicleOptionalFuelSelect("Druhá energie", "secondary_fuel_type", vehicle.secondary_fuel_type || "", adminState.options.fuelTypes || fuelAdminOptions())}
         ${adminVehicleField("Spotřeba druhé energie na 100 km", "secondary_consumption", vehicle.secondary_consumption || "", "number", "0.01")}
@@ -2343,7 +2345,7 @@ function adminDeleteErrorMessage(code) {
   if (code === "user_not_found") return "Uživatel nebyl nalezen.";
   if (code === "erp_managed_user") return "Uživatel je ověřený přes ERP/Helios a nelze ho smazat.";
   if (code === "user_has_travel_orders") return "Uživatel má vytvořené cestovní příkazy a nelze ho smazat.";
-  if (code === "user_has_travel_requests") return "Uživatel má žádosti o vycestování a nelze ho smazat.";
+  if (code === "user_has_travel_requests") return "Uživatel má žádosti o cestu a nelze ho smazat.";
   if (code === "user_has_references") return "Uživatel má navázané záznamy v systému a nelze ho smazat.";
   if (code === "forbidden") return "Na tuto akci nemáš oprávnění.";
   return "Smazání uživatele se nepodařilo.";
@@ -2874,7 +2876,7 @@ async function loadApprovalDetail(approvalId) {
 
 async function refreshNotificationBadge() {
   if (!API_ENABLED || !currentUser || !els.approvalBadge) return;
-  if (!(can("approver") || can("admin") || can("accountant"))) {
+  if (!(can("approver") || can("admin") || can("accountant") || can("final_approver"))) {
     updateApprovalBadge(0);
     return;
   }
@@ -3628,7 +3630,7 @@ function renderApprovals() {
       ${requests.length || orders.length || approvalState.loadError ? `
       <section class="section">
         <div class="section-header">
-          <h3>Žádosti o vycestování</h3>
+          <h3>Žádosti o cestu</h3>
         </div>
         <div class="section-body approval-stack">
           ${requests.length ? requests.map(pendingRequestCard).join("") : `<p class="note">Teď tu není žádná žádost ke schválení.</p>`}
@@ -3747,7 +3749,7 @@ function sampleDetailSection(order) {
           <table class="calc-table approval-lines-table">
             <thead>
               <tr>
-                <th>Úsek</th>
+                <th>Jízda</th>
                 <th>Čas</th>
                 <th>Typ</th>
                 <th>Doprava</th>
@@ -3760,7 +3762,7 @@ function sampleDetailSection(order) {
               </tr>
             </thead>
             <tbody>
-              ${lines.length ? sampleRouteRows(lines) : `<tr><td colspan="10">Nejsou zadané žádné úseky cesty.</td></tr>`}
+              ${lines.length ? sampleRouteRows(lines) : `<tr><td colspan="10">Nejsou zadané žádné jízdy.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -3817,9 +3819,29 @@ function approvalLimitPill(item) {
     : `<span class="status-pill limit-ok">Dopravné v limitu</span>`;
 }
 
+// Dvoustupnove schvalovani: zapnout az po nasazeni backendu (migrace 025 + restart).
+const FINAL_APPROVAL_LIVE = true;
+
+const APPROVAL_STAGE_LABELS = {
+  accounting: "Kontrola účetní",
+  manager: "Předschválení vedoucím",
+  final: "Definitivní schválení",
+};
+
+function approvalStageLabel(stage) {
+  if (!FINAL_APPROVAL_LIVE && stage === "manager") return "Schválení vedoucím";
+  return APPROVAL_STAGE_LABELS[stage] || APPROVAL_STAGE_LABELS.manager;
+}
+
+function approvalApproveLabel(stage) {
+  if (stage === "accounting") return "Schválit kontrolu účetní";
+  if (stage === "final") return "Definitivně schválit";
+  return FINAL_APPROVAL_LIVE ? "Předschválit" : "Schválit";
+}
+
 function approvalCard(item) {
   const stage = String(item.stage || "manager");
-  const stageLabel = stage === "accounting" ? "Kontrola účetní" : "Schválení vedoucím";
+  const stageLabel = approvalStageLabel(stage);
   return `
     <article class="approval-card ${approvalState.selectedApprovalId === item.approval_request_id ? "active" : ""}">
       <div>
@@ -3846,6 +3868,7 @@ function approvalDetailSection(detail) {
   const total = detail.total || {};
   const calc = detailCalculation(detail);
   const vehicle = detailSnapshotOrder(detail).vehicle || {};
+  const vehicleUse = orderVehicleUse(detailSnapshotOrder(detail));
   const attachments = detail.attachments || [];
   const stage = String(approval.stage || "manager");
   const isAccounting = stage === "accounting";
@@ -3857,17 +3880,17 @@ function approvalDetailSection(detail) {
           <p class="section-subtitle">${escapeHtml(employee.name || "Neznámý žadatel")} · ${escapeHtml(order.destination || "Bez místa jednání")}</p>
         </div>
         <div class="approval-actions">
-          <button type="button" class="secondary-btn" data-approval-action="back">Zpět na frontu</button>
+          <button type="button" class="secondary-btn" data-approval-action="back">Zpět na seznam ke schválení</button>
           ${isAccounting ? `<button type="button" class="secondary-btn" data-approval-action="edit" data-travel-order-id="${escapeHtml(order.id)}">Upravit před schválením</button>` : ""}
-          <button type="button" class="primary-btn" data-approval-action="approved" data-approval-id="${escapeHtml(approval.id)}">${isAccounting ? "Schválit kontrolu účetní" : "Schválit"}</button>
+          <button type="button" class="primary-btn" data-approval-action="approved" data-approval-id="${escapeHtml(approval.id)}">${approvalApproveLabel(stage)}</button>
           <button type="button" class="secondary-btn" data-approval-action="returned" data-approval-id="${escapeHtml(approval.id)}">Vrátit k doplnění</button>
           ${isAccounting ? "" : `<button type="button" class="status-btn danger" data-approval-action="rejected" data-approval-id="${escapeHtml(approval.id)}">Zamítnout</button>`}
         </div>
       </div>
       <div class="section-body approval-detail-body">
         <div class="approval-check-grid">
-          ${approvalCheck("Krok schválení", isAccounting ? "Kontrola účetní" : "Schválení vedoucím")}
-          ${approvalCheck("Žadatel", employee.name || "", employee.personalNumber ? `Os. č. ${employee.personalNumber}` : employee.email || "")}
+          ${approvalCheck("Krok schválení", approvalStageLabel(stage))}
+          ${approvalCheck("Žadatel", employee.name || "", employee.personalNumber ? `Osobní číslo ${employee.personalNumber}` : employee.email || "")}
           ${approvalCheck("Termín cesty", formatDateTime(order.plannedStartAt), formatDateTime(order.plannedEndAt))}
           ${approvalCheck("Účel a místo", order.purpose || "Bez účelu", order.destination || "Bez místa")}
           ${approvalCheck("Termín rozhodnutí", approval.dueAt ? formatDateTime(approval.dueAt) : "Není stanoven", approval.dueAt ? (approval.isOverdue ? "Po termínu" : "V termínu") : "")}
@@ -3897,7 +3920,7 @@ function approvalDetailSection(detail) {
               ${compactStat("Dopravné", "approvalTransport", formatCurrency(total.transportAmount || calc.totalTransport || 0))}
               ${hasTransportLimit(detail.travelRequest?.maxTransportAmount) ? compactStat("Povolené dopravné", "approvalTransportLimit", formatCurrency(Number(detail.travelRequest.maxTransportAmount))) : ""}
               ${compactStat("Stravné", "approvalMeals", formatCurrency(total.mealAmount || calc.totalMeals || 0))}
-              ${compactStat("Nocležné", "approvalLodging", formatCurrency(total.lodgingAmount || calc.totalLodging || 0))}
+              ${compactStat("Ubytování", "approvalLodging", formatCurrency(total.lodgingAmount || calc.totalLodging || 0))}
               ${compactStat("Výdaje", "approvalOther", formatCurrency(total.otherAmount || calc.totalOther || 0))}
               ${compactStat("K výplatě po schválení", "approvalBalance", formatCurrency(balanceCzk))}
               ${hasFc ? compactStat(`K výplatě ${tripCurrency}`, "approvalBalanceInCurrency", fc(balanceCzk)) : ""}
@@ -3914,29 +3937,33 @@ function approvalDetailSection(detail) {
             ${detailRow("Adresa", employee.address)}
             ${detailRow("Telefon", employee.phone)}
           </div>
-          <div class="detail-panel">
+          ${vehicleUse === "company" ? `<div class="detail-panel">
+            <h4>Vozidlo</h4>
+            ${detailRow("Služební vozidlo", vehicle.companyPlate ? `SPZ ${vehicle.companyPlate}` : "SPZ neuvedena")}
+          </div>` : ""}
+          ${vehicleUse === "private" ? `<div class="detail-panel">
             <h4>Vozidlo a sazby</h4>
             ${detailRow("Vozidlo", [vehicle.brand, vehicle.plate].filter(Boolean).join(" · ") || "Neuvedeno")}
-            ${detailRow("PHM", fuelLabel(vehicle.fuelType))}
+            ${detailRow("Palivo", fuelLabel(vehicle.fuelType))}
             ${detailRow("Spotřeba", vehicle.consumption ? `${formatNumber(vehicle.consumption, 2)} / 100 km` : "")}
-            ${detailRow("Cena PHM", vehicle.fuelPrice ? `${formatCurrency(vehicle.fuelPrice)} (${fuelPriceModeLabel(vehicle.fuelPriceMode)})` : "")}
+            ${detailRow("Cena paliva", vehicle.fuelPrice ? `${formatCurrency(vehicle.fuelPrice)} (${fuelPriceModeLabel(vehicle.fuelPriceMode)})` : "")}
             ${vehicle.secondaryFuelType ? detailRow("Druhá energie", `${fuelLabel(vehicle.secondaryFuelType)} · ${formatNumber(vehicle.secondaryConsumption, 2)} / 100 km`) : ""}
-            ${detailRow("Základní náhrada", vehicle.basicKmRate ? `${formatCurrency(vehicle.basicKmRate)} / km` : "")}
-          </div>
+            ${detailRow("Sazba za km", vehicle.basicKmRate ? `${formatCurrency(vehicle.basicKmRate)} / km` : "")}
+          </div>` : ""}
         </div>
 
         <div class="table-wrap">
           <table class="calc-table approval-lines-table">
             <thead>
               <tr>
-                <th>Úsek</th>
+                <th>Jízda</th>
                 <th>Čas</th>
                 <th>Typ</th>
                 <th>Doprava</th>
                 <th>Km</th>
-                <th>Jízdné/PHM</th>
+                <th>Jízdné a palivo</th>
                 <th>Stravné</th>
-                <th>Nocležné</th>
+                <th>Ubytování</th>
                 <th>Výdaje</th>
                 <th>Celkem</th>
               </tr>
@@ -3951,10 +3978,10 @@ function approvalDetailSection(detail) {
         </div>
 
         <div class="approval-actions approval-actions-bottom">
-          <button type="button" class="primary-btn" data-approval-action="approved" data-approval-id="${escapeHtml(approval.id)}">${isAccounting ? "Schválit kontrolu účetní" : "Schválit"}</button>
+          <button type="button" class="primary-btn" data-approval-action="approved" data-approval-id="${escapeHtml(approval.id)}">${approvalApproveLabel(stage)}</button>
           <button type="button" class="secondary-btn" data-approval-action="returned" data-approval-id="${escapeHtml(approval.id)}">Vrátit k doplnění</button>
           ${isAccounting ? "" : `<button type="button" class="status-btn danger" data-approval-action="rejected" data-approval-id="${escapeHtml(approval.id)}">Zamítnout</button>`}
-          <button type="button" class="secondary-btn" data-approval-action="back">Zpět na frontu</button>
+          <button type="button" class="secondary-btn" data-approval-action="back">Zpět na seznam ke schválení</button>
         </div>
       </div>
     </section>
@@ -3994,7 +4021,7 @@ function approvalRouteRows(detail) {
   const lines = detail.routeLines || [];
   const calcLines = detailCalculation(detail).lines || [];
   if (!lines.length) {
-    return [`<tr><td colspan="10">Nejsou zadané žádné úseky cesty.</td></tr>`];
+    return [`<tr><td colspan="10">Nejsou zadané žádné jízdy.</td></tr>`];
   }
 
   return lines.map((line, index) => {
@@ -4131,7 +4158,7 @@ async function decideTravelRequest(action, requestId) {
   }
   if (action === "rejected") {
     const answer = await appPrompt("Důvod zamítnutí (uvidí ho žadatel)", {
-      title: "Zamítnout žádost o vycestování",
+      title: "Zamítnout žádost o cestu",
       confirmText: "Zamítnout žádost",
       danger: true,
       multiline: true,
@@ -4290,7 +4317,7 @@ function renderForm(options = {}) {
       ${returnNoticeBanner(order)}
       ${transportLimitBanner(order, calc)}
       ${overviewSection(order, calc)}
-      ${tabsSection()}
+      ${tabsSection(order)}
       ${activeTabSection(order, calc)}
     </div>
   `;
@@ -4331,7 +4358,7 @@ function overviewSection(order, calc) {
       <div class="overview-stats">
         ${compactStat("Náhrady", "totalGross", formatCurrency(calc.totalGross))}
         ${hasFc ? compactStat(tripCurrency, "totalGrossInCurrency", fc(calc.totalGross)) : ""}
-        ${compactStat("Doplatek", "balanceRounded", formatCurrency(calc.balanceRounded))}
+        ${compactStat("K výplatě", "balanceRounded", formatCurrency(calc.balanceRounded))}
         ${compactStat("Km", "totalKm", formatNumber(calc.totalKm, 0))}
         ${compactStat("Hodin", "totalHours", formatNumber(calc.totalHours, 2))}
       </div>
@@ -4394,7 +4421,7 @@ function transportLimitContent(limitInfo, calc) {
       <span>Schválil(a) ${escapeHtml(limitInfo.approverName || "schvalovatel")}${limitInfo.approvedAt ? ` · ${escapeHtml(formatDateTime(limitInfo.approvedAt))}` : ""}</span>
     </div>
     <div class="transport-limit-current">
-      <span class="transport-limit-label">Cestovné a PHM v příkazu</span>
+      <span class="transport-limit-label">Dopravné v příkazu (jízdné a palivo)</span>
       <strong>${escapeHtml(formatCurrency(transport))}</strong>
       <span>${over > 0.005 ? `Překročeno o ${escapeHtml(formatCurrency(over))}` : `Zbývá ${escapeHtml(formatCurrency(limit - transport))}`}</span>
     </div>
@@ -4454,11 +4481,22 @@ function compactStat(label, key, value) {
   `;
 }
 
-function tabsSection() {
+// Jak cesta pouziva vozidlo: "private" (vlastni auto - plna karta), "company" (jen SPZ), "" (bez vozidla).
+function orderVehicleUse(order) {
+  const lines = (order?.routeLines || []).filter((line) => (line.segmentType || "domestic") !== "private");
+  if (lines.some((line) => line.transport === "private_car")) return "private";
+  if (lines.some((line) => line.transport === "company_car")) return "company";
+  return "";
+}
+
+function tabsSection(order) {
+  const vehicleUse = orderVehicleUse(order);
   const buttons = TABS.map((tab, index) => {
     const isActive = tab.id === activeTab;
+    const disabled = tab.id === "vehicle" && !vehicleUse;
+    const tip = disabled ? ` title="Vozidlo se vyplňuje jen u jízd vlastním nebo služebním vozidlem" aria-disabled="true" disabled` : "";
     return `
-      <button type="button" class="tab-button ${isActive ? "active" : ""}" data-tab="${tab.id}" aria-selected="${isActive}">
+      <button type="button" class="tab-button ${isActive ? "active" : ""}" data-tab="${tab.id}" aria-selected="${isActive}"${tip}>
         <span>${index + 1}</span>
         ${escapeHtml(tab.label)}
       </button>
@@ -4485,7 +4523,7 @@ function restoreTabbarPosition(scrollLeft = 0, revealActiveTab = false) {
 function activeTabSection(order, calc) {
   if (activeTab === "employee") return employeeSection(order);
   if (activeTab === "settlement") return routesSection(order, calc);
-  if (activeTab === "vehicle") return vehicleSection(order);
+  if (activeTab === "vehicle") return orderVehicleUse(order) ? vehicleSection(order) : routesSection(order, calc);
   if (activeTab === "documents") return documentsSection(order);
   if (activeTab === "summary") return summarySection(order, calc);
   if (activeTab === "rates") return ratesSection();
@@ -4534,7 +4572,7 @@ function tripSection(order) {
         ${field("Spolucestující", "trip.companions", order.trip.companions, "text", "wide", null, false, "Jména osob, které s vámi cestovaly (pokud byly)")}
         ${field("Předpokládané výdaje", "trip.expectedExpense", order.trip.expectedExpense, "number", "", "0.01", false, "Odhadovaná celková částka výdajů na cestu")}
         ${field("Povolená záloha", "trip.advance", order.trip.advance, "number", "", "0.01", false, "Částka poskytnutá předem na pokrytí výdajů")}
-        ${field("Datum cestovní zprávy", "trip.reportDate", order.trip.reportDate, "date", "", null, false, "Datum, kdy byla cestovní zpráva vyplněna")}
+        ${field("Datum vyúčtování", "trip.reportDate", order.trip.reportDate, "date", "", null, false, "Den, kdy vyúčtování cesty vyplňuješ")}
       </div>
     </section>
   `;
@@ -4594,28 +4632,40 @@ function approverPickerField(order) {
 }
 
 function vehicleSection(order) {
+  if (orderVehicleUse(order) === "company") {
+    return `
+    <section class="section">
+      <div class="section-header">
+        <h3>Služební vozidlo</h3>
+      </div>
+      <div class="section-body form-grid">
+        ${field("SPZ služebního vozidla", "vehicle.companyPlate", order.vehicle.companyPlate || "", "text", "", null, false, "SPZ služebního auta, kterým jsi jel(a). Náhrada za km se u služebního vozidla nepočítá.")}
+      </div>
+    </section>
+  `;
+  }
   const vehiclePicker = vehiclePickerField(order);
   const secondaryFuelOptions = { none: "Žádná", ...FUEL_OPTIONS };
   const secondaryFuelValue = order.vehicle.secondaryFuelType || "none";
   return `
     <section class="section">
       <div class="section-header">
-        <h3>Vozidlo a PHM</h3>
+        <h3>Vozidlo a palivo</h3>
       </div>
       <div class="section-body form-grid">
         ${vehiclePicker}
         ${field("Tovární značka / typ", "vehicle.brand", order.vehicle.brand)}
         ${field("SPZ", "vehicle.plate", order.vehicle.plate)}
         ${field("Obsah motoru", "vehicle.engineVolume", order.vehicle.engineVolume, "number", "", "1")}
-        ${selectField("Druh PHM", "vehicle.fuelType", order.vehicle.fuelType, FUEL_OPTIONS)}
+        ${selectField("Druh paliva", "vehicle.fuelType", order.vehicle.fuelType, FUEL_OPTIONS)}
         ${field("Spotřeba na 100 km", "vehicle.consumption", order.vehicle.consumption, "number", "", "0.01")}
-        ${selectField("Cena PHM použít", "vehicle.fuelPriceMode", order.vehicle.fuelPriceMode || "decree", FUEL_PRICE_MODE_OPTIONS)}
-        ${field("Cena PHM", "vehicle.fuelPrice", order.vehicle.fuelPrice, "number", "", "0.01")}
+        ${selectField("Cena paliva podle", "vehicle.fuelPriceMode", order.vehicle.fuelPriceMode || "decree", FUEL_PRICE_MODE_OPTIONS)}
+        ${field("Cena paliva", "vehicle.fuelPrice", order.vehicle.fuelPrice, "number", "", "0.01")}
         ${selectField("Druhá energie", "vehicle.secondaryFuelType", secondaryFuelValue, secondaryFuelOptions)}
         ${field("Spotřeba druhé energie na 100 km", "vehicle.secondaryConsumption", order.vehicle.secondaryConsumption, "number", "", "0.01")}
         ${selectField("Cena druhé energie použít", "vehicle.secondaryFuelPriceMode", order.vehicle.secondaryFuelPriceMode || "decree", FUEL_PRICE_MODE_OPTIONS)}
         ${field("Cena druhé energie", "vehicle.secondaryFuelPrice", order.vehicle.secondaryFuelPrice, "number", "", "0.01")}
-        ${field("Základní náhrada Kč/km", "vehicle.basicKmRate", order.vehicle.basicKmRate, "number", "", "0.01")}
+        ${field("Sazba za km (Kč)", "vehicle.basicKmRate", order.vehicle.basicKmRate, "number", "", "0.01")}
         <label>
           <span>Km cena vlastního vozidla</span>
           <input class="readonly-input" readonly data-summary-value="privateKmRate" value="${formatCurrency(getPrivateKmRate(order))} / km" />
@@ -4715,7 +4765,7 @@ function routesSection(order, calc) {
     <section class="section">
       <div class="section-header">
         <h3>Vyúčtování pracovní cesty</h3>
-        <button type="button" class="secondary-btn" data-action="add-line">Přidat řádek</button>
+        <button type="button" class="secondary-btn" data-action="add-line">Přidat jízdu</button>
       </div>
       <div class="section-body">
         <div class="route-stack">${cards}</div>
@@ -4730,13 +4780,13 @@ function routesSection(order, calc) {
 
 function routeCard(line, lineCalc, index, totalLines) {
   const lastLineActions = index === totalLines - 1
-    ? `<div class="route-card-actions"><button type="button" class="primary-btn" data-action="add-line">Přidat další řádek</button></div>`
+    ? `<div class="route-card-actions"><button type="button" class="primary-btn" data-action="add-line">Přidat další jízdu</button></div>`
     : "";
   return `
     <article class="route-card" data-line-id="${escapeHtml(line.id)}">
       <div class="route-card-head">
         <div>
-          <span class="route-index">Úsek ${index + 1}</span>
+          <span class="route-index">Jízda ${index + 1}</span>
           <strong>${escapeHtml(routeTitle(line))}</strong>
         </div>
         <div class="route-total">
@@ -4746,15 +4796,15 @@ function routeCard(line, lineCalc, index, totalLines) {
         <button class="table-icon-btn" data-remove-line type="button" title="Odebrat řádek" aria-label="Odebrat řádek">×</button>
       </div>
       <div class="route-grid">
-        ${lineField("Odjezd", "startAt", line.startAt, "datetime-local", null, "Datum a čas začátku tohoto úseku cesty")}
+        ${lineField("Odjezd", "startAt", line.startAt, "datetime-local", null, "Datum a čas odjezdu na této jízdě")}
         ${lineField("Odkud", "from", line.from, "text", null, "Místo odjezdu (město, adresa)")}
         ${lineField("Kam", "to", line.to, "text", null, "Místo příjezdu (město, adresa)")}
-        ${lineField("Příjezd", "endAt", line.endAt, "datetime-local", null, "Datum a čas konce tohoto úseku cesty")}
+        ${lineField("Příjezd", "endAt", line.endAt, "datetime-local", null, "Datum a čas příjezdu na této jízdě")}
         ${lineField("Firma / místo", "company", line.company, "text", null, "Název firmy nebo místa, které jste navštívili")}
-        ${lineField("Účel", "purpose", line.purpose, "text", null, "Účel návštěvy nebo jednání na tomto úseku")}
+        ${lineField("Účel", "purpose", line.purpose, "text", null, "Když necháš prázdné, použije se účel celé cesty")}
         ${lineField("Kilometry", "km", line.km, "number", "1", "Počet ujetých kilometrů (vyplňte při použití osobního vozidla)")}
         <label>
-          <span>Typ úseku</span>
+          <span>Kde jízda proběhla</span>
           ${lineSegmentTypeSelect(line.segmentType || "domestic")}
         </label>
         ${foreignCountryField(line)}
@@ -4763,17 +4813,34 @@ function routeCard(line, lineCalc, index, totalLines) {
           ${lineTransportSelect(line.transport)}
         </label>
       </div>
+      ${lineVehicleHint(getSelectedOrder(), line)}
       <div class="route-costs">
         ${foreignExpenseFields(line)}
         ${lineField("Jízdné", "fare", line.fare, "number", "0.01", "Náklady na dopravu (vlak, letadlo, taxi, atd.)")}
-        ${lineField("Nocležné", "lodging", line.lodging, "number", "0.01", "Náklady na ubytování")}
-        ${lineField("Vedlejší výdaje", "other", line.other, "number", "0.01", "Ostatní výdaje (parkování, telefon, atd.)")}
+        ${lineField("Ubytování", "lodging", line.lodging, "number", "0.01", "Cena ubytování podle dokladu")}
+        ${lineField("Další výdaje", "other", line.other, "number", "0.01", "Parkovné, dálniční poplatky, telefon apod.")}
         ${foreignLineInfo(line, lineCalc)}
         <div class="meal-days" data-meal-days>${mealDaysTable(line, lineCalc)}</div>
       </div>
       ${lastLineActions}
     </article>
   `;
+}
+
+function lineVehicleHint(order, line) {
+  if (!order) return "";
+  if ((line.segmentType || "domestic") === "private") return "";
+  const vehicle = order.vehicle || {};
+  let text = "";
+  if (line.transport === "private_car") {
+    const name = [vehicle.brand, vehicle.plate].filter(Boolean).join(" · ");
+    text = name ? `Náhrada se počítá podle vozidla ${escapeHtml(name)}.` : "Náhrada se počítá podle vozidla – vyplň ho.";
+  } else if (line.transport === "company_car") {
+    text = vehicle.companyPlate ? `Služební vozidlo SPZ ${escapeHtml(vehicle.companyPlate)}.` : "Doplň SPZ služebního vozidla.";
+  } else {
+    return "";
+  }
+  return `<p class="line-vehicle-hint">${text} <button type="button" class="link-btn" data-tab="vehicle">Karta Vozidlo</button></p>`;
 }
 
 function foreignExpenseFields(line) {
@@ -4784,7 +4851,7 @@ function foreignExpenseFields(line) {
     <div class="foreign-expense-fields">
       <span class="foreign-expense-label">Výdaje v ${escapeHtml(currency)} · kurz ${escapeHtml(formatNumber(rate, 4))}</span>
       ${lineField(`Jízdné (${currency})`, "fareForeign", line.fareForeign || 0, "number", "0.01")}
-      ${lineField(`Nocležné (${currency})`, "lodgingForeign", line.lodgingForeign || 0, "number", "0.01")}
+      ${lineField(`Ubytování (${currency})`, "lodgingForeign", line.lodgingForeign || 0, "number", "0.01")}
       ${lineField(`Ostatní (${currency})`, "otherForeign", line.otherForeign || 0, "number", "0.01")}
     </div>
   `;
@@ -4897,7 +4964,7 @@ function formatMealDayDate(dateKey) {
 
 function routeTitle(line) {
   if (line.from || line.to) return `${line.from || "Odkud"} → ${line.to || "Kam"}`;
-  return "Nový úsek cesty";
+  return "Nová jízda";
 }
 
 function lineField(label, fieldName, value, type = "text", step = null, help = "") {
@@ -5058,18 +5125,18 @@ function summarySection(order, calc) {
         <div class="kpi-grid">
           ${kpi("Ujeto km", "totalKm", formatNumber(calc.totalKm, 0))}
           ${kpi("Doba cest", "totalHours", `${formatNumber(calc.totalHours, 2)} h`)}
-          ${kpi("Hrubé náhrady", "totalGross", formatCurrency(calc.totalGross))}
+          ${kpi("Náhrady celkem", "totalGross", formatCurrency(calc.totalGross))}
           ${hasFc ? kpi(`Náhrady ${tripCurrency}`, "totalGrossInCurrency", fc(calc.totalGross)) : ""}
-          ${kpi("Doplatek / přeplatek", "balanceRounded", formatCurrency(calc.balanceRounded))}
-          ${hasFc ? kpi(`Doplatek ${tripCurrency}`, "balanceInCurrency", fc(calc.balanceRounded)) : ""}
+          ${kpi("K výplatě / k vrácení", "balanceRounded", formatCurrency(calc.balanceRounded))}
+          ${hasFc ? kpi(`K výplatě ${tripCurrency}`, "balanceInCurrency", fc(calc.balanceRounded)) : ""}
         </div>
         <table class="calc-table">
           <thead><tr><th></th><th>Kč</th>${fcHead}</tr></thead>
           <tbody>
-            <tr><th>Cestovné a PHM</th><td data-summary="totalTransport">${formatCurrency(calc.totalTransport)}</td>${fcTd(calc.totalTransport, "totalTransport")}</tr>
+            <tr><th>Dopravné (jízdné a palivo)</th><td data-summary="totalTransport">${formatCurrency(calc.totalTransport)}</td>${fcTd(calc.totalTransport, "totalTransport")}</tr>
             <tr><th>Stravné</th><td data-summary="totalMeals">${formatCurrency(calc.totalMeals)}</td>${fcTd(calc.totalMeals, "totalMeals")}</tr>
-            <tr><th>Nocležné</th><td data-summary="totalLodging">${formatCurrency(calc.totalLodging)}</td>${fcTd(calc.totalLodging, "totalLodging")}</tr>
-            <tr><th>Vedlejší výdaje v řádcích</th><td data-summary="totalLineOther">${formatCurrency(calc.totalLineOther)}</td>${fcTd(calc.totalLineOther, "totalLineOther")}</tr>
+            <tr><th>Ubytování</th><td data-summary="totalLodging">${formatCurrency(calc.totalLodging)}</td>${fcTd(calc.totalLodging, "totalLodging")}</tr>
+            <tr><th>Další výdaje u jízd</th><td data-summary="totalLineOther">${formatCurrency(calc.totalLineOther)}</td>${fcTd(calc.totalLineOther, "totalLineOther")}</tr>
             <tr><th>Přiložené doklady</th><td data-summary="totalAttachmentExpenses">${formatCurrency(calc.totalAttachmentExpenses)}</td>${fcTd(calc.totalAttachmentExpenses, "totalAttachmentExpenses")}</tr>
             <tr><th>Celkem</th><td data-summary="totalGross">${formatCurrency(calc.totalGross)}</td>${fcTd(calc.totalGross, "totalGross")}</tr>
             <tr><th>Záloha</th><td data-summary="advance">${formatCurrency(calc.advance)}</td>${fcTd(calc.advance, "advance")}</tr>
@@ -5131,7 +5198,7 @@ function ratesSection() {
         </div>
         <div class="grid grid-2">
           ${field("Platnost od", "rates.validFrom", state.rates.validFrom, "date", "", null, true)}
-          ${field("Základní náhrada Kč/km", "rates.basicKmRate", state.rates.basicKmRate, "number", "", "0.01", true)}
+          ${field("Sazba za km (Kč)", "rates.basicKmRate", state.rates.basicKmRate, "number", "", "0.01", true)}
           ${rateField("Benzin 95", "fuelPrices.ba95", state.rates.fuelPrices.ba95)}
           ${rateField("Benzin 98", "fuelPrices.ba98", state.rates.fuelPrices.ba98)}
           ${rateField("Nafta", "fuelPrices.diesel", state.rates.fuelPrices.diesel)}
@@ -5232,6 +5299,9 @@ function orderStatusPill(order) {
   // If status is "submitted" and we have approvalStage, show more specific label
   if (status === "submitted" && order.approvalStage === "accounting") {
     return `<span class="status-pill status-${escapeHtml(status)}">Kontrola účetní</span>`;
+  }
+  if (status === "preapproved") {
+    return `<span class="status-pill status-preapproved" title="Vedoucí příkaz předschválil, čeká na definitivní schválení">Předschváleno</span>`;
   }
   return statusPill(status);
 }
@@ -5370,6 +5440,9 @@ async function handleFormInput(event) {
     }
     if (lineField.dataset.lineField === "countryCode") {
       applyForeignCountryToLine(line, line.countryCode);
+      renderForm();
+    }
+    if (lineField.dataset.lineField === "transport") {
       renderForm();
     }
     touch(order);
@@ -5822,10 +5895,10 @@ async function handleFormClick(event) {
   } else if (API_ENABLED && ["approve", "reject"].includes(action)) {
     appAlert("Schválení se provádí jen ve frontě vybraného schvalovatele.");
     return;
-  } else if (API_ENABLED && action === "return" && order.status !== "approved") {
+  } else if (API_ENABLED && action === "return" && !["approved", "preapproved"].includes(order.status)) {
     appAlert("Vrácení ke schvalování se provádí jen ve frontě vybraného schvalovatele.");
     return;
-  } else if (API_ENABLED && action === "return" && order.status === "approved") {
+  } else if (API_ENABLED && action === "return" && ["approved", "preapproved"].includes(order.status)) {
     if (isImportedOrder(order)) {
       appAlert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
       return;
@@ -5976,7 +6049,7 @@ function normalizeRouteLinesForSubmit(order) {
       return {
         ok: false,
         lines,
-        message: `Úsek ${index + 1} nemá vyplněné datum/čas odjezdu i příjezdu.`,
+        message: `Jízda ${index + 1} nemá vyplněné datum/čas odjezdu i příjezdu.`,
       };
     }
     const startKey = dateMinuteKey(startAt);
@@ -5985,28 +6058,28 @@ function normalizeRouteLinesForSubmit(order) {
       return {
         ok: false,
         lines,
-        message: `Úsek ${index + 1} má neplatný datum/čas odjezdu nebo příjezdu.`,
+        message: `Jízda ${index + 1} má neplatný datum/čas odjezdu nebo příjezdu.`,
       };
     }
     if (endKey < startKey) {
       return {
         ok: false,
         lines,
-        message: `Úsek ${index + 1} má příjezd dříve než odjezd.`,
+        message: `Jízda ${index + 1} má příjezd dříve než odjezd.`,
       };
     }
     if ((line.segmentType || "domestic") === "foreign" && !line.countryCode) {
       return {
         ok: false,
         lines,
-        message: `Úsek ${index + 1} je zahraniční, ale nemá vybranou zemi.`,
+        message: `Jízda ${index + 1} je v zahraničí, ale nemá vybranou zemi.`,
       };
     }
     if (!String(line.from || "").trim() || !String(line.to || "").trim()) {
       return {
         ok: false,
         lines,
-        message: `Úsek ${index + 1} nemá vyplněné pole Od a Do.`,
+        message: `Jízda ${index + 1} nemá vyplněné pole Od a Do.`,
       };
     }
     if (!String(line.purpose || "").trim()) {
@@ -6124,10 +6197,10 @@ function submitErrorMessage(code, payload = {}) {
   if (code === "approver_not_available") return "Vybraný schvalovatel není pro tohoto zaměstnance povolený.";
   if (code === "invalid_approver") return "Vybraný schvalovatel není platný.";
   if (code === "missing_route_lines") return "Doplň aspoň jednu úplnou jízdu.";
-  if (code === "route_line_missing_dates") return `Úsek ${payload.line || ""} nemá vyplněné datum/čas odjezdu i příjezdu.`;
-  if (code === "route_line_missing_foreign_country") return `Úsek ${payload.line || ""} je zahraniční, ale nemá vybranou zemi.`;
-  if (code === "route_line_invalid_dates") return `Úsek ${payload.line || ""} má neplatný datum/čas odjezdu nebo příjezdu.`;
-  if (code === "route_line_invalid_range") return `Úsek ${payload.line || ""} má příjezd dříve než odjezd.`;
+  if (code === "route_line_missing_dates") return `Jízda ${payload.line || ""} nemá vyplněné datum/čas odjezdu i příjezdu.`;
+  if (code === "route_line_missing_foreign_country") return `Jízda ${payload.line || ""} je v zahraničí, ale nemá vybranou zemi.`;
+  if (code === "route_line_invalid_dates") return `Jízda ${payload.line || ""} má neplatný datum/čas odjezdu nebo příjezdu.`;
+  if (code === "route_line_invalid_range") return `Jízda ${payload.line || ""} má příjezd dříve než odjezd.`;
   if (code === "missing_trip_dates") return "Na záložce Cesta doplň datum a čas začátku i konce cesty.";
   if (code === "trip_dates_invalid_range") return "V hlavičce je konec pracovní cesty dříve než začátek.";
   if (code === "trip_dates_mismatch") {
@@ -6138,9 +6211,9 @@ function submitErrorMessage(code, payload = {}) {
 
 function submitErrorMessageSafe(code, payload = {}) {
   if (code === "missing_trip_purpose") return "Doplň účel pracovní cesty v hlavičce cestovního příkazu.";
-  if (code === "route_line_missing_places") return `Úsek ${payload.line || ""} nemá vyplněné pole Od a Do.`;
-  if (code === "route_line_missing_purpose") return `Úsek ${payload.line || ""} nemá vyplněný účel úseku.`;
-  if (code === "missing_travel_request") return "Pro založení cestovního příkazu nejdřív vyber schválenou žádost o vycestování.";
+  if (code === "route_line_missing_places") return `Jízda ${payload.line || ""} nemá vyplněné pole Od a Do.`;
+  if (code === "route_line_missing_purpose") return `Jízda ${payload.line || ""} nemá vyplněný účel jízdy.`;
+  if (code === "missing_travel_request") return "Pro založení cestovního příkazu nejdřív vyber schválenou žádost o cestu.";
   if (code === "travel_request_not_approved") return "Vybraná žádost není schválená, nebo nepatří přihlášenému uživateli.";
   if (code === "no_accountant_available") return "Není dostupná žádná aktivní účetní pro kontrolu cestovního příkazu.";
   return submitErrorMessage(code, payload);
@@ -6814,9 +6887,25 @@ function initDateTimePickers() {
       }
     }
 
+    // Vychozi cas misto poledne: odjezd rano, prijezd odpoledne.
+    const fieldKey = [...input.attributes].filter((a) => a.name.startsWith("data-")).map((a) => a.value).join(" ");
+    const isEndField = /endAt\b/.test(fieldKey);
+
     flatpickr(input, {
       enableTime: true,
       time_24hr: true,
+      defaultHour: isEndField ? 16 : 7,
+      defaultMinute: 0,
+      onOpen: function(selectedDates, dateStr, instance) {
+        // Prazdny prijezd: kalendar otevrit na dni odjezdu ze stejneho radku/formulare.
+        if (!isEndField || selectedDates.length) return;
+        const scope = input.closest("[data-line-id]") || input.closest("section, form, .form-grid") || document;
+        // flatpickr s altInput meni typ puvodniho pole na hidden - hledat podle instance, ne podle typu
+        const startInput = [...scope.querySelectorAll("input")]
+          .find((el) => el !== input && el._flatpickr && /startAt\b/.test([...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => a.value).join(" ")));
+        const startDate = startInput?._flatpickr?.selectedDates?.[0];
+        if (startDate) instance.jumpToDate(startDate);
+      },
       dateFormat: "Y-m-d H:i",   // Interní formát Flatpickru (space separator)
       altInput: true,
       altFormat: "j. n. Y H:i",  // Zobrazovaný formát pro uživatele
@@ -8129,9 +8218,10 @@ function approvalDecisionMessage(action, decision = {}, stage = "manager", conte
   if (action === "returned") return `Cestovní příkaz ${no} byl vrácen žadateli${who} k doplnění.`.replace("  ", " ");
   if (action === "rejected") return `Cestovní příkaz ${no} byl zamítnut${who ? `, žadatel${who} dostane e-mail` : ""}.`.replace("  ", " ");
   if (action !== "approved") return "Rozhodnutí bylo uloženo.";
-  if (stage === "accounting") return "Kontrola účetní byla schválena a předána finálnímu schvalovateli.";
+  if (stage === "accounting") return "Kontrola účetní byla schválena a předána vedoucímu k předschválení.";
+  if (stage === "manager" && FINAL_APPROVAL_LIVE) return `Cestovní příkaz ${no} je předschválený a čeká na definitivní schválení.`.replace("  ", " ");
   const sync = decision.helios_staging_sync;
-  if (!sync) return "Cestovní příkaz byl schválen.";
+  if (!sync) return "Cestovní příkaz byl definitivně schválen.";
   if (sync.ok) {
     return `Cestovní příkaz byl schválen a Helios staging byl aktualizován. K importu je ${Number(sync.activeImportCount || 0)} položek.`;
   }
@@ -8141,9 +8231,10 @@ function approvalDecisionMessage(action, decision = {}, stage = "manager", conte
 function approvalDecisionErrorMessage(code = "", stage = "manager") {
   if (code === "invalid_action_for_accounting") return "V účetní fázi lze jen schválit nebo vrátit k doplnění.";
   if (code === "missing_return_comment") return "U vrácení k doplnění je povinný komentář.";
-  if (code === "invalid_action_for_manager") return "Ve finální fázi lze jen schválit nebo zamítnout.";
+  if (code === "invalid_action_for_manager" || code === "invalid_action_for_final") return "Tuhle akci v tomto kroku schválení nejde provést.";
   if (code === "missing_rejection_reason") return "U zamítnutí je povinný důvod.";
-  if (code === "missing_final_approver") return "U zaměstnance chybí finální schvalovatel.";
+  if (code === "missing_final_approver") return "U zaměstnance chybí vedoucí, který příkaz předschválí.";
+  if (code === "missing_final_approver_role") return "Není nastavený žádný definitivní schvalovatel (kromě tebe a žadatele). Správce ho musí přidat v Uživatelích (role Definitivní schvalovatel).";
   if (code === "approval_not_found") return "Schvalovací úkol nebyl nalezen nebo už byl vyřízen.";
   if (stage === "accounting") return "Rozhodnutí účetní se nepodařilo uložit.";
   return "Rozhodnutí se nepodařilo uložit.";
@@ -8157,26 +8248,26 @@ const HELP_CONTENT = [
   {
     title: "Jak vytvořit cestovní příkaz",
     content: `
-      <p>Cestovní příkazy se vytváří ze schválených žádostí o vycestování:</p>
+      <p>Cestovní příkazy se vytváří ze schválených žádostí o cestu:</p>
       <ol>
         <li>Klikněte na tlačítko <strong>"Nový"</strong> v seznamu cestovních příkazů</li>
         <li>Vyberte schválenou žádost ze seznamu</li>
-        <li>Vyplňte detaily cesty a jednotlivé úseky trasy</li>
+        <li>Vyplňte detaily cesty a jednotlivé jízdy</li>
         <li>Odešlete k schválení tlačítkem <strong>"Odeslat"</strong></li>
       </ol>
       <p>Pokud nemáte žádnou schválenou žádost, můžete:</p>
       <ul>
         <li>Duplikovat existující cestovní příkaz tlačítkem <strong>"Duplikovat"</strong></li>
-        <li>Nebo požádat o vytvoření nové žádosti o vycestování</li>
+        <li>Nebo požádat o vytvoření nové žádosti o cestu</li>
       </ul>
     `
   },
   {
     title: "Jak vyplnit trasu cesty",
     content: `
-      <p>Trasa se skládá z jednotlivých úseků, které reprezentují jednotlivé etapy vaší cesty:</p>
+      <p>Cesta se skládá z jednotlivých jízd, např. tam a zpět:</p>
       <ol>
-        <li>Klikněte na <strong>"+ Přidat úsek"</strong> pro vytvoření nového úseku</li>
+        <li>Klikněte na <strong>„Přidat jízdu“</strong> pro další jízdu</li>
         <li>Vyplňte <strong>datum a čas</strong> odjezdu a příjezdu</li>
         <li>Zadejte <strong>odkud</strong> a <strong>kam</strong> jedete (město, adresa)</li>
         <li>Uveďte <strong>účel</strong> návštěvy a <strong>název firmy</strong></li>
@@ -8188,14 +8279,14 @@ const HELP_CONTENT = [
   {
     title: "Výdaje a náhrady",
     content: `
-      <p>U každého úseku cesty můžete zadat jednotlivé výdaje:</p>
+      <p>U každé jízdy můžete zadat jednotlivé výdaje:</p>
       <ul>
         <li><strong>Jízdné:</strong> Náklady na dopravu (vlak, letadlo, taxi, benzín)</li>
-        <li><strong>Nocležné:</strong> Náklady na ubytování</li>
-        <li><strong>Vedlejší výdaje:</strong> Parkování, telefon, drobné výdaje</li>
+        <li><strong>Ubytování:</strong> cena ubytování podle dokladu</li>
+        <li><strong>Další výdaje:</strong> parkovné, dálniční poplatky, telefon</li>
         <li><strong>Jídla zdarma:</strong> Počet jídel poskytnutých zdarma (snižuje stravné)</li>
       </ul>
-      <p><strong>Stravné</strong> se počítá automaticky podle délky cesty a typu úseku (tuzemsko/zahraničí).</p>
+      <p><strong>Stravné</strong> se počítá automaticky podle délky cesty a toho, jestli jízda byla v Česku, nebo v zahraničí.</p>
       <p><strong>Náhrada za km:</strong> Při použití osobního vozidla se počítá podle základní sazby uvedené ve vašem profilu.</p>
     `
   },
@@ -8244,7 +8335,7 @@ const HELP_CONTENT = [
     content: `
       <p>Pro zahraniční cesty je třeba vyplnit dodatečné informace:</p>
       <ul>
-        <li><strong>Typ úseku:</strong> Vyberte "Zahraničí" nebo "Zahraničí se stravným"</li>
+        <li><strong>Kde jízda proběhla:</strong> Vyberte "Zahraničí" nebo "Zahraničí se stravným"</li>
         <li><strong>Země:</strong> Vyberte navštívenou zemi ze seznamu</li>
         <li><strong>Měna:</strong> Automaticky se doplní podle země</li>
         <li><strong>Kurz:</strong> Zadejte směnný kurz a datum jeho platnosti</li>
