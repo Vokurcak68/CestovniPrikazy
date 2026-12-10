@@ -1023,19 +1023,19 @@ function showLogin(error = "", message = "") {
       <p class="login-lead">Žádosti o cestu, cestovní příkazy a jejich schválení na jednom místě.</p>
       <form class="login-panel" autocomplete="on" aria-labelledby="loginTitle">
         <label>
-          <span>Uživatelské jméno do Heliosu</span>
+          <span>Uživatelské jméno do Orcy nebo Heliosu</span>
           <input name="login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(localStorage.getItem(LAST_LOGIN_KEY) || "")}" required aria-describedby="loginNameHint" />
           <small id="loginNameHint" class="login-field-hint">Obvykle jméno.příjmení bez diakritiky, např. jan.novak.</small>
         </label>
         <label>
-          <span>Heslo do Heliosu</span>
+          <span>Heslo do Orcy nebo Heliosu</span>
           <input name="password" type="password" autocomplete="current-password" required />
         </label>
         <p class="inline-message" role="status" ${message ? "" : "hidden"}>${escapeHtml(message)}</p>
         <p class="login-error" role="alert" ${error ? "" : "hidden"}>${escapeHtml(error)}</p>
         <div><button class="primary-btn login-submit" type="submit">Přihlásit se</button></div>
       </form>
-      <p class="login-hint">Přihlas se stejným jménem a heslem jako do Heliosu, heslo se mění tam. Nevíš si rady? IT Oresi: it@oresi.cz, tel. 323 666 272.</p>
+      <p class="login-hint">Přihlas se stejným jménem a heslem, jakým se přihlašuješ do Orcy nebo Heliosu. Heslo se mění tam. Nevíš si rady? IT Oresi: it@oresi.cz, tel. 323 666 272.</p>
     </div>
   `;
   document.body.append(overlay);
@@ -1044,12 +1044,12 @@ function showLogin(error = "", message = "") {
 
 function loginErrorMessage(code) {
   if (code === "too_many_attempts") return "Příliš mnoho neúspěšných pokusů. Zkus to znovu za 15 minut.";
-  if (code === "helios_password_expired") return "Heslo do Heliosu vypršelo nebo je potřeba ho změnit. Změň si ho v Heliosu a přihlas se znovu.";
-  if (code === "helios_login_locked") return "Účet v Heliosu je zamčený po opakovaných chybných pokusech. Obrať se na správce Heliosu.";
-  if (code === "helios_no_access") return "Tvůj účet v Heliosu nemá přístup do databáze. Obrať se na správce Heliosu.";
-  if (code === "helios_unavailable") return "Ověření přes Helios je teď nedostupné. Zkus to za chvíli znovu.";
+  if (code === "helios_password_expired") return "Heslo do Orcy / Heliosu vypršelo nebo je potřeba ho změnit. Změň si ho v Orce nebo v Heliosu a přihlas se znovu.";
+  if (code === "helios_login_locked") return "Účet do Orcy / Heliosu je zamčený po opakovaných chybných pokusech. Obrať se na IT Oresi: it@oresi.cz, tel. 323 666 272.";
+  if (code === "helios_no_access") return "Tvůj účet do Orcy / Heliosu nemá přístup. Obrať se na IT Oresi: it@oresi.cz, tel. 323 666 272.";
+  if (code === "helios_unavailable") return "Ověření jména a hesla (Orca / Helios) je teď nedostupné. Zkus to za chvíli znovu.";
   if (code === "account_disabled") return "Účet je v aplikaci vypnutý. Obrať se na správce aplikace.";
-  if (code === "helios_user_conflict") return "Účet z Heliosu se nepodařilo spárovat s uživatelem aplikace. Zkus to za chvíli znovu, a když to nepomůže, obrať se na správce aplikace.";
+  if (code === "helios_user_conflict") return "Účet se nepodařilo spárovat s uživatelem aplikace. Zkus to za chvíli znovu, a když to nepomůže, obrať se na správce aplikace.";
   if (code === "invalid_credentials") return "Neplatné jméno nebo heslo.";
   if (code === "missing_credentials") return "Vyplň jméno i heslo.";
   return "Přihlášení se teď nepodařilo kvůli chybě serveru. Zkus to za chvíli znovu.";
@@ -1752,8 +1752,13 @@ function renderAdmin() {
   const listScrollTop = els.list.querySelector(".admin-user-list")?.scrollTop || 0;
   const searchHadFocus = document.activeElement?.matches?.("[data-admin-user-search]");
   els.list.innerHTML = adminSidebar();
+  // Nejdriv filtr (skryje radky), az pak vratit posun - jinak by se posun vztahoval k nefiltrovanemu seznamu.
+  applyAdminUserFilter();
   const userList = els.list.querySelector(".admin-user-list");
-  if (userList) userList.scrollTop = listScrollTop;
+  if (userList) {
+    userList.scrollTop = listScrollTop;
+    keepActiveAdminUserVisible(userList);
+  }
   const searchInput = els.list.querySelector("[data-admin-user-search]");
   searchInput?.addEventListener("input", () => {
     adminState.query = searchInput.value;
@@ -1762,7 +1767,6 @@ function renderAdmin() {
     if (list) list.scrollTop = 0;
   });
   if (searchHadFocus) searchInput?.focus();
-  applyAdminUserFilter();
   const selected = getSelectedAdminUser();
 
   els.form.innerHTML = `
@@ -1785,6 +1789,16 @@ function renderAdmin() {
       ${adminSyncSection()}
     </div>
   `;
+}
+
+// Vybrany uzivatel musi zustat videt v seznamu (posouva se jen samotny seznam, ne stranka).
+function keepActiveAdminUserVisible(list) {
+  const active = list.querySelector(".order-list-item.active:not([hidden])");
+  if (!active || list.scrollHeight <= list.clientHeight) return;
+  const listRect = list.getBoundingClientRect();
+  const itemRect = active.getBoundingClientRect();
+  if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top + 8;
+  else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom + 8;
 }
 
 function adminUserSearchText(user) {
@@ -1901,7 +1915,7 @@ function adminUserSection(user) {
         ${adminField("E-mail", "email", user.email || "", "email")}
         ${adminField("Jméno", "display_name", user.display_name)}
         ${user.helios_user_id
-          ? `<div class="transport-limit-readonly"><span>Přihlášení</span><strong>Heslem do Heliosu (LoginId ${escapeHtml(user.helios_user_id)})</strong></div>`
+          ? `<div class="transport-limit-readonly"><span>Přihlášení</span><strong>Heslem do Orcy / Heliosu (LoginId ${escapeHtml(user.helios_user_id)})</strong></div>`
           : adminField(user.id ? "Nové heslo" : "Heslo", "password", "", "password")}
         <label class="checkbox-line">
           <input data-admin-field="is_active" type="checkbox" ${user.is_active ? "checked" : ""} />
@@ -2225,7 +2239,7 @@ function adminSyncSection() {
       <div class="section-body sync-grid">
         <div>
           <strong>Přihlášení</strong>
-          <p class="note">Zaměstnanci se přihlašují jménem (LoginId) a heslem do Heliosu. Při prvním přihlášení se účet založí sám, včetně vozidel.</p>
+          <p class="note">Zaměstnanci se přihlašují jménem (LoginId) a heslem do Orcy nebo Heliosu (stejný účet). Při prvním přihlášení se účet založí sám, včetně vozidel.</p>
         </div>
         <div>
           <strong>Synchronizace</strong>

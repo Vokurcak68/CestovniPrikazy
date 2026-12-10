@@ -1426,10 +1426,74 @@ def logout():
     run_psql_json(sql, {"token_hash": hashed})
     return jsonify({"ok": True})
 
+ROLE_BASED_APPROVAL_SQL = """
+  WITH stage_def AS (
+    SELECT * FROM (VALUES
+      ('accounting'::travel.approval_stage, 1, 'accountant', 'submitted'::travel.order_status),
+      ('final'::travel.approval_stage, 3, 'final_approver', 'preapproved'::travel.order_status)
+    ) AS d(stage, step_no, role_code, order_status)
+  ),
+  waiting AS (
+    -- prikazy, ktere prave cekaji na krok rozdeleny podle role (ucetni / definitivni schvalovatel)
+    SELECT DISTINCT o.id AS order_id, o.owner_user_id, d.stage, d.step_no, d.role_code,
+           (SELECT m.approver_user_id FROM travel.approval_request m
+             WHERE m.travel_order_id = o.id AND m.stage = 'manager' AND m.status = 'approved'
+             ORDER BY m.decided_at DESC NULLS LAST LIMIT 1) AS preapprover_id
+    FROM travel.travel_order o
+    JOIN travel.approval_request ar ON ar.travel_order_id = o.id AND ar.status = 'pending'
+    JOIN stage_def d ON d.stage = ar.stage AND d.order_status = o.status
+  ),
+  eligible AS (
+    SELECT w.order_id, w.stage, w.step_no, u.id AS user_id
+    FROM waiting w
+    JOIN travel.role r ON r.code = w.role_code
+    JOIN travel.user_role ur ON ur.role_id = r.id
+    JOIN travel.app_user u ON u.id = ur.user_id AND u.is_active
+    WHERE u.id <> w.owner_user_id
+      AND (w.stage <> 'final' OR w.preapprover_id IS NULL OR u.id <> w.preapprover_id)
+  ),
+  added AS (
+    INSERT INTO travel.approval_request(travel_order_id, step_no, approver_user_id, status, requested_at, due_at, stage)
+    SELECT e.order_id, e.step_no, e.user_id, 'pending', now(), now() + interval '2 days', e.stage
+    FROM eligible e
+    WHERE NOT EXISTS (
+      SELECT 1 FROM travel.approval_request x
+      WHERE x.travel_order_id = e.order_id AND x.approver_user_id = e.user_id AND x.stage = e.stage AND x.status = 'pending'
+    )
+    ON CONFLICT (travel_order_id, step_no, approver_user_id) DO UPDATE
+    SET status = 'pending', requested_at = now(), due_at = now() + interval '2 days',
+        decided_at = NULL, decision_comment = NULL, rejection_reason = NULL, stage = EXCLUDED.stage
+    RETURNING id
+  ),
+  removed AS (
+    -- komu role zmizela, tomu ukol zmizi (jen kdyz zbyde nekdo jiny, aby prikaz neuvizl)
+    UPDATE travel.approval_request ar
+    SET status = 'cancelled', decided_at = now(), decision_comment = 'Úkol zrušen: uživatel už nemá potřebnou roli.'
+    FROM waiting w
+    WHERE ar.travel_order_id = w.order_id
+      AND ar.stage = w.stage
+      AND ar.status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM eligible e WHERE e.order_id = w.order_id AND e.stage = w.stage AND e.user_id = ar.approver_user_id)
+      AND EXISTS (SELECT 1 FROM eligible e WHERE e.order_id = w.order_id AND e.stage = w.stage)
+    RETURNING ar.id
+  )
+  SELECT jsonb_build_object('added', (SELECT count(*) FROM added), 'removed', (SELECT count(*) FROM removed))::text;
+"""
+
+
+def refresh_role_based_approvals() -> dict:
+    """Ukoly kroku Kontrola ucetni a Definitivni schvaleni podle aktualnich roli (nejen podle stavu pri odeslani)."""
+    try:
+        return run_psql_json(ROLE_BASED_APPROVAL_SQL) or {}
+    except Exception as exc:  # nesmi shodit nacteni prehledu
+        print(f"[approvals] Prepocet ukolu podle roli selhal: {exc}", flush=True)
+        return {}
+
 
 @app.get("/api/approver/dashboard")
 @require_auth
 def approver_dashboard():
+    refresh_role_based_approvals()
     user_id = request.current_user["user_id"]
     summary_sql = """
       SELECT COALESCE(
@@ -1520,7 +1584,8 @@ def my_travel_order_statuses():
           SELECT ar.status, ar.decided_at, ar.decision_comment, ar.stage
           FROM travel.approval_request ar
           WHERE ar.travel_order_id = o.id
-          ORDER BY COALESCE(ar.decided_at, ar.requested_at) DESC
+          -- cekajici krok ma prednost (rozhodnuti a dalsi krok vznikaji ve stejnem okamziku)
+          ORDER BY (ar.status = 'pending') DESC, COALESCE(ar.decided_at, ar.requested_at) DESC, (ar.status = 'cancelled') ASC, ar.step_no DESC
           LIMIT 1
         ) latest_approval ON true
         WHERE o.owner_user_id = :'user_id'::uuid
@@ -3170,7 +3235,11 @@ def helios_import_candidates():
                     ) THEN 'V'
                     ELSE 'J'
                   END,
-                'spz', COALESCE(total.calculation_snapshot #>> '{order,vehicle,plate}', ''),
+                'spz', CASE vehicle_use.kind
+                  WHEN 'private' THEN COALESCE(total.calculation_snapshot #>> '{order,vehicle,plate}', '')
+                  WHEN 'company' THEN COALESCE(total.calculation_snapshot #>> '{order,vehicle,companyPlate}', '')
+                  ELSE ''
+                END,
                 'kmCelkem', COALESCE(total.total_km, 0),
                 'kmZahr', COALESCE((
                   SELECT sum(foreign_km.km)
@@ -3178,9 +3247,9 @@ def helios_import_candidates():
                   WHERE foreign_km.travel_order_id = o.id
                     AND foreign_km.segment_type = 'foreign'
                 ), 0),
-                'spotreba', NULLIF(total.calculation_snapshot #>> '{order,vehicle,consumption}', '')::numeric,
-                'cenaL', NULLIF(total.calculation_snapshot #>> '{order,vehicle,fuelPrice}', '')::numeric,
-                'sazbaKm', NULLIF(total.calculation_snapshot #>> '{order,vehicle,basicKmRate}', '')::numeric,
+                'spotreba', CASE WHEN vehicle_use.kind = 'private' THEN NULLIF(total.calculation_snapshot #>> '{order,vehicle,consumption}', '')::numeric END,
+                'cenaL', CASE WHEN vehicle_use.kind = 'private' THEN NULLIF(total.calculation_snapshot #>> '{order,vehicle,fuelPrice}', '')::numeric END,
+                'sazbaKm', CASE WHEN vehicle_use.kind = 'private' THEN NULLIF(total.calculation_snapshot #>> '{order,vehicle,basicKmRate}', '')::numeric END,
                 'phmKc', COALESCE(total.calculation_snapshot #>> '{calculation,totalFuel}', '0')::numeric,
                 'celkemPhm', COALESCE(total.calculation_snapshot #>> '{calculation,totalFuel}', '0')::numeric,
                 'celkemDiety', COALESCE(total.meal_amount, 0),
@@ -3200,6 +3269,24 @@ def helios_import_candidates():
             JOIN travel.employee_profile ep ON ep.id = o.employee_profile_id
             LEFT JOIN travel.cost_center cost_center ON cost_center.id = o.cost_center_id
             LEFT JOIN travel.travel_order_total total ON total.travel_order_id = o.id
+            LEFT JOIN LATERAL (
+              -- vozidlo jen kdyz ho prikaz opravdu pouziva (soukrome useky se nepocitaji)
+              SELECT CASE
+                WHEN EXISTS (
+                  SELECT 1 FROM travel.travel_route_line vehicle_line
+                  WHERE vehicle_line.travel_order_id = o.id
+                    AND vehicle_line.segment_type::text <> 'private'
+                    AND vehicle_line.transport_kind = 'private_car'
+                ) THEN 'private'
+                WHEN EXISTS (
+                  SELECT 1 FROM travel.travel_route_line vehicle_line
+                  WHERE vehicle_line.travel_order_id = o.id
+                    AND vehicle_line.segment_type::text <> 'private'
+                    AND vehicle_line.transport_kind = 'company_car'
+                ) THEN 'company'
+                ELSE ''
+              END AS kind
+            ) vehicle_use ON true
           )
           SELECT jsonb_build_object(
             'generatedAt', now(),
@@ -3281,12 +3368,16 @@ def helios_import_candidates():
               'nazev', left(COALESCE(NULLIF(o.purpose, ''), o.order_no), 100)
             ),
             'vehicle',
-              COALESCE(total.calculation_snapshot #> '{order,vehicle}', '{}'::jsonb)
+              CASE vehicle_use.kind
+                WHEN 'private' THEN COALESCE(total.calculation_snapshot #> '{order,vehicle}', '{}'::jsonb)
+                WHEN 'company' THEN jsonb_build_object('companyPlate', COALESCE(total.calculation_snapshot #>> '{order,vehicle,companyPlate}', ''))
+                ELSE '{}'::jsonb
+              END
               || jsonb_build_object(
                 'heliosId', COALESCE(used_vehicle.helios_id, ''),
                 'sourceSystem', COALESCE(used_vehicle.source_system::text, ''),
                 'heliosExportStatus', COALESCE(used_vehicle.helios_export_status::text, 'not_ready'),
-                'isPrivate', COALESCE(used_vehicle.is_private, true)
+                'isPrivate', CASE WHEN vehicle_use.kind = 'company' THEN false ELSE COALESCE(used_vehicle.is_private, true) END
               ),
             'totals', jsonb_build_object(
               'totalKm', COALESCE(total.total_km, 0),
@@ -3520,10 +3611,14 @@ def helios_import_candidates():
                     ) THEN 'V'
                     ELSE 'J'
                   END,
-                'SPZ', COALESCE(total.calculation_snapshot #>> '{order,vehicle,plate}', ''),
-                'Spotreba', NULLIF(total.calculation_snapshot #>> '{order,vehicle,consumption}', '')::numeric,
-                'CenaL', NULLIF(total.calculation_snapshot #>> '{order,vehicle,fuelPrice}', '')::numeric,
-                'SazbaKM', NULLIF(total.calculation_snapshot #>> '{order,vehicle,basicKmRate}', '')::numeric,
+                'SPZ', CASE vehicle_use.kind
+                  WHEN 'private' THEN COALESCE(total.calculation_snapshot #>> '{order,vehicle,plate}', '')
+                  WHEN 'company' THEN COALESCE(total.calculation_snapshot #>> '{order,vehicle,companyPlate}', '')
+                  ELSE ''
+                END,
+                'Spotreba', CASE WHEN vehicle_use.kind = 'private' THEN NULLIF(total.calculation_snapshot #>> '{order,vehicle,consumption}', '')::numeric END,
+                'CenaL', CASE WHEN vehicle_use.kind = 'private' THEN NULLIF(total.calculation_snapshot #>> '{order,vehicle,fuelPrice}', '')::numeric END,
+                'SazbaKM', CASE WHEN vehicle_use.kind = 'private' THEN NULLIF(total.calculation_snapshot #>> '{order,vehicle,basicKmRate}', '')::numeric END,
                 'SDPlati', 'O',
                 'ProcKapes', 0,
                 'PHMZahrpo', 0,
@@ -3609,8 +3704,27 @@ def helios_import_candidates():
         LEFT JOIN travel.employee_profile ep ON ep.id = o.employee_profile_id
         LEFT JOIN travel.cost_center cost_center ON cost_center.id = o.cost_center_id
         LEFT JOIN travel.travel_order_total total ON total.travel_order_id = o.id
+        LEFT JOIN LATERAL (
+          -- vozidlo jen kdyz ho prikaz opravdu pouziva (soukrome useky se nepocitaji)
+          SELECT CASE
+            WHEN EXISTS (
+              SELECT 1 FROM travel.travel_route_line vehicle_line
+              WHERE vehicle_line.travel_order_id = o.id
+                AND vehicle_line.segment_type::text <> 'private'
+                AND vehicle_line.transport_kind = 'private_car'
+            ) THEN 'private'
+            WHEN EXISTS (
+              SELECT 1 FROM travel.travel_route_line vehicle_line
+              WHERE vehicle_line.travel_order_id = o.id
+                AND vehicle_line.segment_type::text <> 'private'
+                AND vehicle_line.transport_kind = 'company_car'
+            ) THEN 'company'
+            ELSE ''
+          END AS kind
+        ) vehicle_use ON true
         LEFT JOIN travel.vehicle used_vehicle
-          ON used_vehicle.id = CASE
+          ON vehicle_use.kind = 'private'
+         AND used_vehicle.id = CASE
             WHEN (total.calculation_snapshot #>> '{order,vehicle,id}')
               ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
             THEN (total.calculation_snapshot #>> '{order,vehicle,id}')::uuid
@@ -4576,7 +4690,9 @@ def admin_users():
 @require_role("admin")
 def admin_create_user():
     payload = request.get_json(silent=True) or {}
-    return save_admin_user(payload)
+    response = save_admin_user(payload)
+    refresh_role_based_approvals()
+    return response
 
 
 @app.put("/api/admin/users/<user_id>")
@@ -4584,7 +4700,9 @@ def admin_create_user():
 def admin_update_user(user_id):
     payload = request.get_json(silent=True) or {}
     payload["id"] = user_id
-    return save_admin_user(payload)
+    response = save_admin_user(payload)
+    refresh_role_based_approvals()
+    return response
 
 
 @app.delete("/api/admin/users/<user_id>")
