@@ -8260,102 +8260,131 @@ function approvalDecisionErrorMessage(code = "", stage = "manager") {
 
 const HELP_CONTENT = [
   {
-    title: "Jak vytvořit cestovní příkaz",
+    title: "Jak to celé funguje",
     content: `
-      <p>Cestovní příkazy se vytváří ze schválených žádostí o cestu:</p>
       <ol>
-        <li>Klikněte na tlačítko <strong>"Nový"</strong> v seznamu cestovních příkazů</li>
-        <li>Vyberte schválenou žádost ze seznamu</li>
-        <li>Vyplňte detaily cesty a jednotlivé jízdy</li>
-        <li>Odešlete k schválení tlačítkem <strong>"Odeslat"</strong></li>
+        <li><strong>Žádost o cestu</strong> – před cestou ji vyplníš v části <strong>Žádosti</strong> a pošleš schvalovateli.</li>
+        <li><strong>Cestovní příkaz</strong> – ze schválené žádosti ho založíš a po cestě do něj zapíšeš jízdy a výdaje.</li>
+        <li><strong>Předání ke schválení</strong> – příkaz zkontroluje účetní, předschválí ho tvůj vedoucí a definitivně ho schválí definitivní schvalovatel.</li>
+        <li><strong>Helios</strong> – definitivně schválený příkaz se předá do účetnictví a dál už ho neupravuješ.</li>
       </ol>
-      <p>Pokud nemáte žádnou schválenou žádost, můžete:</p>
+      <p>Na každý krok dostaneš e-mail. Přihlašuješ se stejným jménem a heslem jako do Orcy nebo Heliosu.</p>
+    `
+  },
+  {
+    title: "Žádost o cestu",
+    content: `
+      <ol>
+        <li>Nahoře klikni na <strong>Žádosti</strong> a potom na <strong>Nová žádost</strong>.</li>
+        <li>Vyplň <strong>cíl cesty</strong>, <strong>odjezd</strong> a <strong>příjezd</strong>, <strong>dopravu</strong>, <strong>schvalovatele</strong> a <strong>důvod cesty</strong>.</li>
+        <li>Klikni na <strong>Odeslat ke schválení</strong>. Rozepsanou žádost si můžeš uložit tlačítkem <strong>Uložit rozepsané</strong>.</li>
+      </ol>
+      <p>Až schvalovatel žádost schválí, přijde ti e-mail. Schvalovatel může zároveň určit <strong>maximální dopravné</strong>. Uvidíš ho v žádosti i v cestovním příkazu.</p>
+    `
+  },
+  {
+    title: "Založení cestovního příkazu",
+    content: `
+      <p>Cestovní příkaz se zakládá <strong>vždy ze schválené žádosti o cestu</strong>. Bez schválené žádosti ho založit nejde.</p>
+      <ol>
+        <li>Otevři <strong>Žádosti</strong> a vyber schválenou žádost.</li>
+        <li>Klikni na <strong>+ Založit cestovní příkaz</strong>.</li>
+        <li>Cíl, účel a termín cesty se převezmou ze žádosti. Příkaz se otevře v části <strong>Cestovní příkazy</strong>.</li>
+      </ol>
+      <p>Když nemáš vybraný žádný příkaz, můžeš použít i tlačítko <strong>Založit cestovní příkaz</strong>. Aplikace ti nabídne schválené žádosti, ke kterým ještě příkaz není.</p>
+      <p><strong>Duplikovat</strong> zkopíruje jízdy a výdaje z otevřeného příkazu do nového. I tady je potřeba vybrat schválenou žádost bez příkazu.</p>
+      <p>K jedné žádosti patří jen jeden cestovní příkaz.</p>
+    `
+  },
+  {
+    title: "Vyplnění příkazu – karty",
+    content: `
       <ul>
-        <li>Duplikovat existující cestovní příkaz tlačítkem <strong>"Duplikovat"</strong></li>
-        <li>Nebo požádat o vytvoření nové žádosti o cestu</li>
+        <li><strong>Cesta</strong> – místo jednání, účel, navštívené firmy, spolucestující, záloha a <strong>schvalovatel tohoto příkazu</strong> (vedoucí, který příkaz předschválí). Začátek a konec cesty se doplní podle jízd.</li>
+        <li><strong>Zaměstnanec</strong> – tvoje údaje (osobní číslo, středisko, bydliště, pracovní doba). Výchozí hodnoty si nastavíš v <strong>Můj profil</strong>.</li>
+        <li><strong>Jízdy a výdaje</strong> – jednotlivé jízdy, stravné a výdaje u každé jízdy.</li>
+        <li><strong>Vozidlo</strong> – jen když jedeš vlastním nebo služebním autem, jinak je karta neaktivní.</li>
+        <li><strong>Doklady</strong> – přílohy (účtenky, faktury, jízdenky) přes <strong>+ Přidat přílohu</strong>.</li>
+        <li><strong>Souhrn</strong> – přehled náhrad, záloha a výsledný doplatek nebo vratka.</li>
+        <li><strong>Sazby</strong> – sazby podle vyhlášky MPSV, které se pro výpočet použijí.</li>
+      </ul>
+      <p>Rozpracovaný příkaz se <strong>ukládá průběžně sám</strong>. Stav uložení vidíš v hlavičce příkazu.</p>
+    `
+  },
+  {
+    title: "Jízdy, stravné a výdaje",
+    content: `
+      <p>Cestu zapiš jako jednotlivé jízdy, např. tam a zpět. U každé jízdy vyplň:</p>
+      <ul>
+        <li><strong>Odjezd</strong> a <strong>příjezd</strong> (datum a čas), <strong>odkud</strong> a <strong>kam</strong>, <strong>firmu / místo</strong> a <strong>účel</strong>,</li>
+        <li><strong>Doprava</strong> – vlastní vozidlo, služební vozidlo, veřejná doprava nebo jiné,</li>
+        <li><strong>Kde jízda proběhla</strong> – v Česku, v zahraničí, nebo soukromá část (ta se neproplácí),</li>
+        <li><strong>Kilometry</strong> – u vlastního vozidla podle nich vznikne náhrada za km a za palivo,</li>
+        <li><strong>Jízdné</strong>, <strong>ubytování</strong> a <strong>další výdaje</strong> (parkovné, dálnice apod.) podle dokladů.</li>
+      </ul>
+      <p><strong>Stravné</strong> se počítá samo podle délky cesty po dnech. V tabulce dnů zaškrtni <strong>snídani, oběd nebo večeři</strong>, které jsi měl(a) zdarma – stravné se o ně krátí.</p>
+      <p>Další jízdu přidáš tlačítkem <strong>Přidat další jízdu</strong>.</p>
+    `
+  },
+  {
+    title: "Vozidlo",
+    content: `
+      <ul>
+        <li><strong>Vlastní vozidlo</strong> – vyber auto, údaje (spotřeba, palivo, sazba za km) se vezmou z <strong>Můj profil → Moje vozidla</strong>. Cenu paliva můžeš počítat podle vyhlášky nebo podle dokladu.</li>
+        <li><strong>Služební vozidlo</strong> – vyplň jen <strong>SPZ</strong>. Náhrada za km se nepočítá.</li>
+        <li><strong>Bez auta</strong> (vlak, autobus, letadlo…) – karta Vozidlo je neaktivní a nic se v ní nevyplňuje.</li>
       </ul>
     `
   },
   {
-    title: "Jak vyplnit trasu cesty",
+    title: "Zahraniční cesta",
     content: `
-      <p>Cesta se skládá z jednotlivých jízd, např. tam a zpět:</p>
       <ol>
-        <li>Klikněte na <strong>„Přidat jízdu“</strong> pro další jízdu</li>
-        <li>Vyplňte <strong>datum a čas</strong> odjezdu a příjezdu</li>
-        <li>Zadejte <strong>odkud</strong> a <strong>kam</strong> jedete (město, adresa)</li>
-        <li>Uveďte <strong>účel</strong> návštěvy a <strong>název firmy</strong></li>
-        <li>Vyberte <strong>typ dopravy</strong> (auto, vlak, letadlo, atd.)</li>
+        <li>U jízdy v zahraničí nastav <strong>Kde jízda proběhla → V zahraničí</strong>.</li>
+        <li>Vyber <strong>zemi</strong>. Měna, zahraniční stravné i kurz se doplní automaticky z Heliosu.</li>
+        <li>Výdaje v cizí měně zapiš do polí s kódem měny, např. <strong>Jízdné (EUR)</strong>. Na koruny se přepočtou samy.</li>
       </ol>
-      <p><strong>Tip:</strong> Pokud jedete vlastním vozidlem, vyplňte počet kilometrů pro automatický výpočet náhrady.</p>
+      <p>Část cesty po Česku (např. cesta na hranice) zapiš jako samostatnou jízdu <strong>V Česku</strong>.</p>
     `
   },
   {
-    title: "Výdaje a náhrady",
+    title: "Předání ke schválení a stavy",
     content: `
-      <p>U každé jízdy můžete zadat jednotlivé výdaje:</p>
-      <ul>
-        <li><strong>Jízdné:</strong> Náklady na dopravu (vlak, letadlo, taxi, benzín)</li>
-        <li><strong>Ubytování:</strong> cena ubytování podle dokladu</li>
-        <li><strong>Další výdaje:</strong> parkovné, dálniční poplatky, telefon</li>
-        <li><strong>Jídla zdarma:</strong> Počet jídel poskytnutých zdarma (snižuje stravné)</li>
-      </ul>
-      <p><strong>Stravné</strong> se počítá automaticky podle délky cesty a toho, jestli jízda byla v Česku, nebo v zahraničí.</p>
-      <p><strong>Náhrada za km:</strong> Při použití osobního vozidla se počítá podle základní sazby uvedené ve vašem profilu.</p>
-    `
-  },
-  {
-    title: "Stavy cestovního příkazu",
-    content: `
+      <p>Až máš vše vyplněné, klikni v hlavičce příkazu na <strong>Předat ke schválení</strong>. Příkaz pak projde třemi kroky:</p>
+      <ol>
+        <li><strong>Kontrola účetní</strong> – účetní zkontroluje výpočet a doklady.</li>
+        <li><strong>Předschválení vedoucím</strong> – schvalovatel, kterého jsi vybral(a) na kartě Cesta.</li>
+        <li><strong>Definitivní schválení</strong> – teprve potom jde příkaz do Heliosu.</li>
+      </ol>
       <dl>
         <dt><strong>Rozpracováno</strong></dt>
-        <dd>Cestovní příkaz je v přípravě a ještě nebyl odeslán ke schválení. Můžete ho dále upravovat.</dd>
-
-        <dt><strong>Odesláno</strong></dt>
-        <dd>Cestovní příkaz čeká na schválení nadřízeným. Nelze ho již upravovat.</dd>
-
+        <dd>Příkaz připravuješ a můžeš ho volně upravovat.</dd>
+        <dt><strong>Kontrola účetní</strong> / <strong>Ke schválení</strong></dt>
+        <dd>Čeká na účetní nebo na vedoucího. Upravovat ho nejde.</dd>
+        <dt><strong>Předschváleno</strong></dt>
+        <dd>Vedoucí příkaz předschválil, čeká na definitivní schválení.</dd>
         <dt><strong>Schváleno</strong></dt>
-        <dd>Cestovní příkaz byl schválen. Můžete vyrazit na cestu.</dd>
-
+        <dd>Příkaz je definitivně schválený a připravený k převzetí do Heliosu.</dd>
+        <dt><strong>Předáno do účetnictví</strong></dt>
+        <dd>Účetní si příkaz převzala do Heliosu. Dál už se nemění.</dd>
         <dt><strong>Zamítnuto</strong></dt>
-        <dd>Cestovní příkaz nebyl schválen. Zkontrolujte poznámku schvalovatele.</dd>
-
-        <dt><strong>Importováno</strong></dt>
-        <dd>Cestovní příkaz byl přenesen do účetního systému (Helios).</dd>
+        <dd>Příkaz nebyl schválen. Důvod najdeš v e-mailu.</dd>
       </dl>
+      <p>Když ti někdo příkaz <strong>vrátí k doplnění</strong>, vrátí se do stavu Rozpracováno a nahoře uvidíš, co je potřeba opravit. Po opravě ho znovu předej ke schválení.</p>
     `
   },
   {
-    title: "Schvalování cestovních příkazů",
+    title: "Schvalování (pro účetní a schvalovatele)",
     content: `
-      <p>Proces schvalování probíhá takto:</p>
-      <ol>
-        <li>Po odeslání cestovního příkazu obdrží <strong>schvalovatel</strong> notifikaci e-mailem</li>
-        <li>Schvalovatel zkontroluje detaily cesty a výdaje</li>
-        <li>Schvalovatel může příkaz:
-          <ul>
-            <li><strong>Schválit</strong> - cestovní příkaz je schválen</li>
-            <li><strong>Zamítnout</strong> - s povinnou poznámkou důvodu</li>
-            <li><strong>Vrátit k doplnění</strong> - vyžaduje úpravu</li>
-          </ul>
-        </li>
-        <li>O rozhodnutí obdržíte notifikaci e-mailem</li>
-      </ol>
-      <p><strong>Tip:</strong> Schvalovat můžete pouze pokud máte oprávnění schvalovatele.</p>
-    `
-  },
-  {
-    title: "Zahraniční cesty",
-    content: `
-      <p>Pro zahraniční cesty je třeba vyplnit dodatečné informace:</p>
+      <p>Úkoly ke schválení najdeš nahoře v části <strong>Schvalování</strong>. Číslo u tlačítka ukazuje, kolik jich čeká.</p>
       <ul>
-        <li><strong>Kde jízda proběhla:</strong> Vyberte "Zahraničí" nebo "Zahraničí se stravným"</li>
-        <li><strong>Země:</strong> Vyberte navštívenou zemi ze seznamu</li>
-        <li><strong>Měna:</strong> Automaticky se doplní podle země</li>
-        <li><strong>Kurz:</strong> Zadejte směnný kurz a datum jeho platnosti</li>
-        <li><strong>Stravné v cizí měně:</strong> Automaticky se vypočte podle země</li>
+        <li><strong>Žádosti o cestu</strong> – schvalovatel je schválí (může nastavit maximální dopravné), nebo zamítne.</li>
+        <li><strong>Kontrola účetní</strong> – účetní příkaz <strong>schválí</strong>, nebo <strong>vrátí k doplnění</strong>.</li>
+        <li><strong>Předschválení vedoucím</strong> – <strong>Předschválit</strong>, vrátit k doplnění, nebo zamítnout.</li>
+        <li><strong>Definitivní schválení</strong> – <strong>Definitivně schválit</strong>, vrátit k doplnění, nebo zamítnout.</li>
       </ul>
-      <p><strong>Pozor:</strong> Kurz měny musíte zadat ručně podle aktuálního kurzu ČNB.</p>
+      <p>U vrácení i zamítnutí je povinný komentář – žadatel ho dostane e-mailem.</p>
+      <p>Vlastní příkaz si nikdo schválit nemůže. Definitivně schválit nemůže ani ten, kdo příkaz předschválil.</p>
     `
   }
 ];
