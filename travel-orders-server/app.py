@@ -4536,7 +4536,7 @@ def admin_user_options():
           SELECT code, name, description FROM travel.role
         ) r),
         'transportKinds', jsonb_build_array(
-          jsonb_build_object('code', 'private_car', 'name', 'VlastnĂ­ vozidlo'),
+          jsonb_build_object('code', 'private_car', 'name', 'Vlastní vozidlo'),
           jsonb_build_object('code', 'company_car', 'name', 'Služební vozidlo'),
           jsonb_build_object('code', 'public_transport', 'name', 'Veřejná doprava'),
           jsonb_build_object('code', 'taxi', 'name', 'Taxi'),
@@ -4547,7 +4547,7 @@ def admin_user_options():
           jsonb_build_object('code', 'ba95', 'name', 'Benzin 95'),
           jsonb_build_object('code', 'ba98', 'name', 'Benzin 98'),
           jsonb_build_object('code', 'diesel', 'name', 'Nafta'),
-          jsonb_build_object('code', 'electricity', 'name', 'ElektĹ™ina'),
+          jsonb_build_object('code', 'electricity', 'name', 'Elektřina'),
           jsonb_build_object('code', 'other', 'name', 'Jiné')
         ),
         'approvers', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY display_name) FROM (
@@ -4943,17 +4943,17 @@ def save_admin_user(payload: dict):
       )
       SELECT to_jsonb(t)::text
       FROM (
+        -- novy radek z inserted_user neni v tomtez prikazu v tabulce videt, proto cteme z CTE
         SELECT
-          u.id::text AS id,
-          u.login_name::text AS login_name,
-          u.email::text AS email,
-          u.display_name,
+          s.id::text AS id,
+          :'login_name'::text AS login_name,
+          NULLIF(:'email', '') AS email,
+          :'display_name'::text AS display_name,
           (SELECT id::text FROM saved_profile) AS employee_profile_id,
           (SELECT count(*) FROM removed_roles) AS removed_role_count,
           (SELECT count(*) FROM added_roles) AS added_role_count,
           (SELECT count(*) FROM saved_password) AS password_update_count
-        FROM travel.app_user u
-        WHERE u.id = (SELECT id FROM saved_user)
+        FROM saved_user s
       ) t;
     """
     result = run_psql_json(
@@ -4982,6 +4982,8 @@ def save_admin_user(payload: dict):
             "password": password,
         },
     )
+    if not result or not result.get("id"):
+        return jsonify({"error": "user_save_failed"}), 500
     result["vehicle_sync"] = save_user_vehicles(result["id"], vehicles)
     result["approver_sync"] = save_employee_approver_options(
         result["employee_profile_id"],
@@ -5027,7 +5029,8 @@ def parse_route_datetime(value):
     except ValueError:
         return None
     if parsed.tzinfo:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        # casy jizd jsou mistni bez zony; cas se zonou (napr. ze zadosti) prevedeme na mistni cas serveru (CR)
+        parsed = parsed.astimezone().replace(tzinfo=None)
     return parsed.replace(second=0, microsecond=0)
 
 
@@ -6302,7 +6305,7 @@ def return_travel_order_to_draft(travel_order_id):
               ELSE ar.status
             END,
             decided_at = COALESCE(ar.decided_at, now()),
-            decision_comment = COALESCE(ar.decision_comment, 'VrĂˇceno vlastnĂ­kem do Ăşprav.')
+            decision_comment = COALESCE(ar.decision_comment, 'Vráceno vlastníkem do úprav.')
         WHERE ar.travel_order_id = (SELECT id FROM updated)
           AND ar.status = 'pending'
         RETURNING ar.id

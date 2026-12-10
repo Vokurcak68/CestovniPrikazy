@@ -1,888 +1,416 @@
 # Uživatelský manuál - Aplikace Cestovní příkazy
 
-**Verze:** 1.2
-**Datum:** 27. 5. 2026
+**Verze:** 2.0
+**Datum:** 10. 12. 2026
 **Organizace:** Oresi United Kitchens
 
 ---
 
 ## Obsah
 
-1. [Přehled aplikace](#1-přehled-aplikace)
-2. [Začínáme – registrace, přihlášení a profil](#2-začínáme--registrace-přihlášení-a-profil)
-   - [2.1 Registrace nového účtu](#21-registrace-nového-účtu)
-   - [2.2 Přihlášení](#22-přihlášení)
-   - [2.3 Nastavení profilu](#23-nastavení-profilu-první-přihlášení)
-   - [2.4 Synchronizace profilu s Heliosem](#24-synchronizace-profilu-s-heliosem-erp)
-   - [2.5 Přidání vozidla](#25-přidání-vozidla)
-3. [Pro zaměstnance](#3-pro-zaměstnance)
-4. [Pro schvalovatele](#4-pro-schvalovatele)
-5. [Pro účetní](#5-pro-účetní)
-6. [Pro administrátory](#6-pro-administrátory)
-7. [Stavy cestovních příkazů](#7-stavy-cestovních-příkazů)
-8. [Vyhledávání a filtrování](#8-vyhledávání-a-filtrování)
-9. [Často kladené otázky](#9-často-kladené-otázky)
+1. [Jak to celé funguje](#1-jak-to-celé-funguje)
+2. [Přihlášení a profil](#2-přihlášení-a-profil)
+3. [Žádost o cestu](#3-žádost-o-cestu)
+4. [Cestovní příkaz](#4-cestovní-příkaz)
+5. [Předání ke schválení a vrácení do úprav](#5-předání-ke-schválení-a-vrácení-do-úprav)
+6. [Pro schvalovatele](#6-pro-schvalovatele)
+7. [Pro účetní](#7-pro-účetní)
+8. [Pro definitivního schvalovatele](#8-pro-definitivního-schvalovatele)
+9. [Pro administrátory](#9-pro-administrátory)
+10. [Stavy žádostí a příkazů](#10-stavy-žádostí-a-příkazů)
+11. [Často kladené otázky](#11-často-kladené-otázky)
 
 ---
 
-## 1. Přehled aplikace
+## 1. Jak to celé funguje
 
-### 1.1 Co je to aplikace Cestovní příkazy?
+Aplikace Cestovní příkazy slouží k evidenci a vyúčtování služebních cest. Celý postup má čtyři kroky:
 
-Aplikace Cestovní příkazy je webová aplikace pro správu služebních cest zaměstnanců. Umožňuje:
+1. **Žádost o cestu** – před cestou ji vyplníš a pošleš schvalovateli. Ten ji schválí a určí maximální dopravné.
+2. **Cestovní příkaz** – ze schválené žádosti založíš cestovní příkaz a po cestě do něj zapíšeš jízdy, výdaje a doklady.
+3. **Schválení příkazu** – příkaz projde třemi kroky:
+   1. **Kontrola účetní** – účetní zkontroluje výpočet a doklady,
+   2. **Předschválení vedoucím** – schvalovatel, kterého jsi u příkazu vybral(a),
+   3. **Definitivní schválení** – definitivní schvalovatel.
+4. **Helios** – definitivně schválený příkaz se předá do účetnictví. Účetní si ho převezme v Heliosu a příkaz dostane stav **Předáno do účetnictví**.
 
-- Vytváření žádostí o vycestování
-- Schvalování žádostí nadřízenými
-- Zakládání cestovních příkazů ze schválených žádostí
-- Vyúčtování nákladů na služební cestu (tuzemskou i zahraniční)
-- Export dat do účetního systému Helios
+O každém kroku tě aplikace informuje e-mailem.
 
-### 1.2 Hlavní rozhraní
+### 1.1 Hlavní obrazovka
 
-Po přihlášení uvidíte:
+- **Horní lišta** (na mobilu dole) – přepínání mezi částmi aplikace.
+- **Levý panel** – seznam příkazů, žádostí nebo úkolů ke schválení.
+- **Hlavní panel** – detail vybraného příkazu nebo žádosti.
+- **Tlačítko ?** vpravo dole – stručná nápověda přímo v aplikaci.
 
-- **Horní lišta** - navigace mezi sekcemi aplikace
-- **Levý panel** - seznam cestovních příkazů/žádostí
-- **Hlavní panel** - detail vybraného příkazu/žádosti
-- **Ikony nápovědy (?)** - klikněte pro zobrazení kontextové nápovědy
+Tlačítka v liště:
 
-### 1.3 Kontextová nápověda
+| Tlačítko | Kdo ho vidí | K čemu slouží |
+|---|---|---|
+| **Příkazy** | všichni | tvoje cestovní příkazy |
+| **Žádosti** | všichni | tvoje žádosti o cestu |
+| **Schvalování** | schvalovatelé, účetní, definitivní schvalovatelé | úkoly ke schválení, číslo ukazuje, kolik jich čeká |
+| **Můj profil** | všichni | tvoje údaje, výchozí schvalovatel a vozidla |
+| **Uživatelé** | administrátoři | správa uživatelů a rolí |
+| **Vzory** | všichni | vzorové cestovní příkazy |
+| **Manuál** | všichni | tento manuál |
+| **Tisk** | všichni | tisk nebo uložení příkazu do PDF |
 
-U většiny polí formuláře je ikona **?** (otazník). Kliknutím se zobrazí vysvětlení k danému poli. Nápovědu lze zavřít kliknutím mimo panel nebo na tlačítko zavřít.
-
-### 1.4 Oznámení (notifikace)
-
-Aplikace zobrazuje barevná oznámení (tzv. toast notifikace) v rohu obrazovky:
-- **Zelené** - úspěšná akce
-- **Modré** - informace
-- **Oranžové** - varování
-- **Červené** - chyba
-
-Oznámení zmizí automaticky po 5 sekundách nebo je lze zavřít ručně kliknutím na **×**.
-
----
-
-## 2. Začínáme – registrace, přihlášení a profil
-
-### 2.1 Registrace nového účtu
-
-Pokud ještě nemáte přístup do aplikace, musíte si vytvořit účet.
-
-1. Otevřete aplikaci v prohlížeči
-2. Na přihlašovací obrazovce klikněte na **Vytvořit účet**
-3. Vyplňte registrační formulář:
-   - **Jméno** - vaše celé jméno (zobrazuje se ostatním uživatelům)
-   - **E-mail** - bude sloužit jako přihlašovací jméno
-   - **Heslo** - minimálně 8 znaků
-   - **Heslo znovu** - zopakujte heslo pro ověření
-4. Klikněte na **Registrovat**
-
-Po úspěšné registraci:
-- Obdržíte e-mail s ověřovacím odkazem
-- Klikněte na odkaz v e-mailu pro aktivaci účtu
-- Teprve po aktivaci se lze přihlásit
-
-**Upozornění:** Bez kliknutí na ověřovací odkaz nelze účet použít. Zkontrolujte i složku Spam.
-
-**Tip:** Pokud vám administrátor vytvořil účet přímo v systému, registraci přeskočte – přihlaste se e-mailem a heslem, které vám sdělil.
-
-### 2.2 Přihlášení
-
-1. Otevřete aplikaci v prohlížeči
-2. Zadejte svůj **e-mail** (přihlašovací jméno)
-3. Zadejte **heslo**
-4. Klikněte na **Přihlásit**
-
-Pokud zadáte špatné přihlašovací údaje, zobrazí se chybová zpráva. Zkontrolujte e-mail a heslo. Pokud heslo neznáte, kontaktujte administrátora aplikace.
-
-### 2.3 Nastavení profilu (první přihlášení)
-
-Po prvním přihlášení je důležité vyplnit svůj profil. Bez správně vyplněného profilu nelze vytvářet cestovní příkazy.
-
-1. Klikněte na **Profil** v horní liště (ikona osoby)
-2. Vyplňte osobní údaje:
-   - **Jméno** - celé jméno jak se zobrazí na příkazech
-   - **E-mail** - kontaktní e-mail (předvyplněn z registrace)
-   - **Osobní číslo** - evidenční číslo zaměstnance (nutné pro synchronizaci s Heliosem)
-   - **Středisko – kód** - kód organizační jednotky
-   - **Středisko – název** - název organizační jednotky
-   - **Útvar** - název útvaru
-   - **Telefon** - kontaktní telefon
-   - **Pracovní doba od / do** - výchozí pracovní hodiny (používají se pro výpočet stravného)
-   - **Výchozí doprava** - předvyplní se automaticky při vytváření nových úseků trasy
-   - **Bydliště** - adresa bydliště (používá se jako výchozí místo odjezdu)
-
-3. Nastavte **výchozího schvalovatele**:
-   - Ze seznamu vyberte svého přímého nadřízeného
-   - Tento schvalovatel se automaticky předvyplní do každé nové žádosti
-
-4. Klikněte na **Uložit profil**
-
-**Tip:** Všechna pole profilu lze kdykoli změnit. Změny se projeví až v nově vytvořených příkazech, nikoliv v již odeslaných.
-
-### 2.4 Synchronizace profilu s Heliosem (ERP)
-
-Pokud vaše firma používá Helios, lze osobní údaje, středisko a vozidla načíst automaticky.
-
-**Podmínka:** Musí být vyplněno vaše **Osobní číslo** v profilu – podle něj aplikace hledá záznamy v Heliosu.
-
-Postup synchronizace:
-
-1. Přejděte do **Profilu**
-2. Klikněte na **Synchronizace s ERP**
-3. Aplikace načte z Heliosu:
-   - Jméno, osobní číslo, středisko, útvar, adresu
-   - Přidělená vozidla (automaticky přidá do seznamu vozidel)
-   - Příznak schvalovatele (pokud jste v Heliosu vedeni jako schvalovatel, získáte tuto roli)
-4. Po úspěšné synchronizaci se zobrazí zpráva s počtem načtených vozidel
-
-**Možné chyby při synchronizaci:**
-- *"V ERP Helios nebyl nalezen zaměstnanec s tímto osobním číslem"* – zkontrolujte osobní číslo v profilu
-- *"ERP Helios teď nelze načíst"* – dočasný výpadek spojení, zkuste znovu
-
-**Poznámka:** Synchronizace přepíše aktuální údaje profilu daty z Heliosu. Pokud máte v profilu jiné údaje než v Heliosu, budou nahrazeny heliosovými daty.
-
-### 2.5 Přidání vozidla
-
-Pokud jezdíte na služební cesty vlastním vozem, přidejte vozidlo do profilu.
-
-1. V profilu přejděte do sekce **Vozidla**
-2. Klikněte na **+ Přidat vozidlo**
-3. Vyplňte:
-   - **SPZ** - registrační značka
-   - **Značka/model** - např. "Škoda Octavia"
-   - **Objem motoru** - v cm³ (určuje základní km sazbu)
-   - **Druh paliva** - benzín, nafta, CNG, elektro atd.
-   - **Spotřeba** - průměrná spotřeba v l/100km
-   - **Cena paliva** - zvolte **Podle vyhlášky** (automaticky) nebo **Vlastní cena** (zadáte sami)
-4. Klikněte na **Uložit profil**
-
-Vozidla přidaná z Heliosu (přes ERP sync) se zobrazují automaticky.
-
-#### Dokumenty vozidla
-
-K vozidlu lze přiložit doklady (OTP, pojistka, technický průkaz):
-
-1. V detailu vozidla klikněte na **+ Přidat dokument**
-2. Vyberte soubor ze svého počítače
-3. Pojmenujte dokument
-4. Klikněte na **Uložit profil**
-
-Dokumenty lze kdykoli otevřít nebo stáhnout kliknutím na příslušnou ikonu.
-
-### 2.6 Odhlášení
-
-Pro odhlášení klikněte na svou ikonu nebo jméno v horní liště a vyberte **Odhlásit**.
+Na mobilu jsou méně používaná tlačítka schovaná pod **Další**.
 
 ---
 
-## 3. Pro zaměstnance
+## 2. Přihlášení a profil
 
-Jako zaměstnanec můžete vytvářet žádosti o vycestování a po jejich schválení zakládat cestovní příkazy.
+### 2.1 Přihlášení
 
-### 3.1 Vytvoření žádosti o vycestování
+Do aplikace se přihlašuješ **stejným jménem a heslem, jakým se přihlašuješ do Orcy nebo Heliosu**. Žádný zvláštní účet si nezakládáš – uživatelé se do aplikace načítají z Heliosu automaticky.
 
-#### Krok 1: Přejděte do sekce Žádosti
+1. Otevři aplikaci v prohlížeči.
+2. Zadej **uživatelské jméno do Orcy nebo Heliosu** (obvykle jméno.příjmení bez diakritiky, např. jan.novak).
+3. Zadej **heslo do Orcy nebo Heliosu**.
+4. Klikni na **Přihlásit se**.
 
-1. Klikněte na tlačítko **Žádosti** v horní liště
-2. Zobrazí se seznam vašich žádostí
+Heslo se mění v Orce nebo Heliosu, ne v této aplikaci. Když se nemůžeš přihlásit, obrať se na IT Oresi: it@oresi.cz, tel. 323 666 272.
 
-#### Krok 2: Vytvořte novou žádost
+Odhlásíš se tlačítkem **Odhlásit** v liště.
 
-1. Klikněte na tlačítko **Nová žádost**
-2. Vyplňte základní údaje:
-   - **Cíl cesty** - kam jedete (např. "Praha", "Brno")
-   - **Odjezd** - datum odjezdu
-   - **Příjezd** - datum příjezdu
-   - **Doprava** - způsob dopravy (vlastní vozidlo, vlak, letadlo, atd.)
-   - **Účel cesty** - proč jedete (např. "Schůzka s klientem")
-   - **Schvalovatel** - vyberte nadřízeného který žádost schválí
+### 2.2 Můj profil
 
-#### Krok 3: Uložte žádost
+V **Můj profil** si nastavíš údaje, které se předvyplňují do každého nového cestovního příkazu:
 
-1. Klikněte na **Uložit žádost**
-2. Žádost se uloží ve stavu **Rozpracováno**
+- **Moje údaje pro příkaz** – jméno, e-mail, organizace, osobní číslo, středisko, útvar, telefon, pracovní doba a bydliště,
+- **Schvalování** – **výchozí schvalovatel**, který se předvyplní do nových žádostí a příkazů,
+- **Moje vozidla** – auta, kterými jezdíš na služební cesty.
 
-#### Krok 4: Odešlete žádost ke schválení
+Změny ulož tlačítkem **Uložit profil**. Projeví se v nově zakládaných příkazech, už odeslané příkazy se nemění.
 
-1. Zkontrolujte že jsou všechny údaje správně
-2. Klikněte na **Odeslat ke schválení**
-3. Žádost je odeslána schvalovateli
-4. Obdržíte e-mail s potvrzením
+**Synchronizace s ERP** (vedle osobního čísla) načte tvoje údaje a přidělená vozidla z Heliosu podle osobního čísla. Údaje v profilu se tím přepíšou údaji z Heliosu.
 
-**Tip:** Ikony s otazníkem (?) u jednotlivých polí zobrazí nápovědu k vyplnění.
+### 2.3 Vozidla
 
-### 3.2 Založení cestovního příkazu
+Pokud jezdíš na služební cesty vlastním autem, přidej ho v **Můj profil → Moje vozidla → Přidat vozidlo**. Vyplň:
 
-Po schválení žádosti můžete založit cestovní příkaz.
+- **Tovární značka / typ** a **SPZ**,
+- **obsah motoru**,
+- **palivo** a **spotřebu na 100 km** (u hybridů i druhou energii),
+- případně přilož **doklady k vozidlu** (např. OTP, max. 10 MB).
 
-#### Krok 1: Najděte schválenou žádost
-
-1. Přejděte do sekce **Žádosti**
-2. Vyberte žádost se stavem **Schváleno**
-3. Klikněte na tlačítko **+ Založit cestovní příkaz**
-
-**Poznámka:** Pokud už pro žádost existuje cestovní příkaz, tlačítko se nezobrazí a uvidíte text "Cestovní příkaz již existuje".
-
-#### Krok 2: Vyplňte základní údaje cesty
-
-Automaticky se předvyplní údaje ze žádosti:
-
-- **Počátek cesty** - datum a čas zahájení
-- **Konec cesty** - datum a čas ukončení
-- **Cíl cesty** - místo
-- **Účel cesty** - důvod služební cesty
-
-**Tip:** Pro zadání data a času klikněte na pole - zobrazí se kalendář s možností výběru.
-
-#### Krok 3: Vyberte vozidlo (pokud jedete vlastním vozem)
-
-1. V sekci **Vozidlo** klikněte na **Vybrat**
-2. Vyberte vozidlo ze seznamu nebo přidejte nové
-3. Zkontrolujte:
-   - SPZ vozidla
-   - Spotřebu (l/100km)
-   - Cenu pohonných hmot (automaticky podle vyhlášky)
-
-#### Krok 4: Přidejte úseky trasy
-
-Pro každý úsek cesty (tam, zpět, případné další):
-
-1. Klikněte na **+ Přidat úsek**
-2. Zvolte **typ úseku**:
-   - **Tuzemský** - cesta v ČR, počítá se tuzemské stravné
-   - **Zahraniční** - cesta do zahraničí, počítá se zahraniční stravné v cizí měně
-   - **Soukromý** - soukromá část cesty, nezapočítává se do náhrad
-3. Vyplňte:
-   - **Odjezd** - datum a čas odjezdu
-   - **Odkud** - místo odjezdu (např. "Březí")
-   - **Kam** - místo příjezdu (např. "Praha")
-   - **Příjezd** - datum a čas příjezdu
-   - **Firma / místo** - název firmy kterou jste navštívili
-   - **Účel** - účel návštěvy
-   - **Doprava** - způsob dopravy (vlastní vozidlo, vlak, atd.)
-   - **Km** - počet ujetých kilometrů (pouze pro vlastní vozidlo)
-
-4. U **zahraničního úseku** navíc vyplňte:
-   - **Země** - výběrem se automaticky načtou příslušné sazby stravného a kurz
-   - **Výdaje v cizí měně** - jízdné, ubytování, ostatní v měně dané země
-
-5. Vyplňte náklady (pokud byly):
-   - **Jízdné** - vstupenky (vlak, autobus, atd.)
-   - **Ubytování** - náklady na hotel
-   - **Ostatní** - parkovné, dálniční známka, atd.
-
-**Automatický výpočet stravného:**
-- Aplikace automaticky vypočítá stravné podle délky úseku
-- Pokud měl zaměstnanec jídlo zdarma, zaškrtněte **Jídlo zdarma**
-- U zahraničních úseků se stravné počítá v cizí měně a přepočítává kurzem na CZK
-
-#### Krok 5: Přiložte doklady
-
-1. Přejděte na záložku **Doklady**
-2. Klikněte na **+ Přidat doklad**
-3. Vyberte soubor z počítače (PDF, JPG, PNG, max. 10 MB)
-4. Zadejte:
-   - **Druh dokladu** - účtenka, faktura, jízdenka, jiný
-   - **Popis** - co je na dokladu (např. "Tankování")
-   - **Částka** - výše nákladů (u zahraničních dokladů i v cizí měně)
-5. Pro **zobrazení dokladu** klikněte na ikonu oka (náhled) nebo stáhněte kliknutím na ikonu stahování
-6. Pro **odebrání dokladu** klikněte na ikonu koše
-
-**Tip:** Doklady se ukládají na server - jsou dostupné i z jiného počítače.
-
-#### Krok 6: Zkontrolujte výpočet
-
-1. Přejděte na záložku **Souhrn**
-2. Zkontrolujte vypočtené částky:
-   - **Stravné celkem**
-   - **Kilometry celkem**
-   - **Náhrada za km** (základní + pohonné hmoty)
-   - **Jízdné celkem**
-   - **Ubytování celkem**
-   - **Celkem k výplatě**
-3. U zahraničních cest uvidíte souhrn i pro jednotlivé záložky měn (EUR, USD, atd.) s přepočtem na CZK
-
-#### Krok 7: Odešlete ke schválení
-
-1. Klikněte na **Odeslat**
-2. Cestovní příkaz je odeslán schvalovateli
-3. Obdržíte e-mail s potvrzením
-
-### 3.3 Zahraniční cestovní příkazy
-
-Zahraniční cestovní příkaz se liší od tuzemského tím, že obsahuje výdaje v cizí měně a zahraniční stravné.
-
-#### Stravné v zahraničí
-
-- Stravné se počítá v měně příslušné země (EUR, USD, atd.)
-- Sazby stravného jsou načteny automaticky z Heliosu podle zvolené země a data
-- Výpočet probíhá ve stejných pásmech jako tuzemský (5-12h, 12-18h, nad 18h), ale v cizí měně
-- Celková částka je na záložce **Souhrn** přepočtena kurzem na CZK
-
-#### Kurzy měn
-
-- Aplikace automaticky načítá aktuální kurzy z Heliosu
-- Kurz se načítá vždy k datu konkrétního úseku cesty
-- Kurzy jsou zobrazeny v souhrnu příkazu
-
-#### Výdaje v cizí měně
-
-- Jízdné, ubytování a ostatní výdaje lze zadat přímo v cizí měně
-- Při přidání dokladu lze uvést částku v cizí měně - aplikace ji přepočítá na CZK
-- V souhrnu jsou uvedeny jak částky v cizí měně, tak přepočet na CZK
-
-### 3.4 Duplikace cestovního příkazu
-
-Pokud jedete na podobnou cestu opakovaně, můžete zkopírovat existující příkaz.
-
-1. Otevřete existující cestovní příkaz
-2. Klikněte na **Duplikovat**
-3. Vyberte schválenou žádost ze seznamu
-4. Zkontrolujte a upravte údaje
-5. Odešlete ke schválení
-
-**Poznámka:** Duplikace vytvoří nový příkaz s předvyplněnými údaji, ale neuloží se automaticky.
-
-### 3.5 Tisk nebo uložení do PDF
-
-1. Otevřete cestovní příkaz
-2. Klikněte na **Tisk / PDF** v horní liště
-3. Zobrazí se náhled pro tisk
-4. V prohlížeči:
-   - **Ctrl+P** (Windows) nebo **Cmd+P** (Mac)
-   - Vyberte **Uložit jako PDF** jako tiskárnu
-   - Klikněte na **Uložit**
+Vozidla přidělená v Heliosu se do profilu načtou samy.
 
 ---
 
-## 4. Pro schvalovatele
+## 3. Žádost o cestu
 
-Jako schvalovatel schvalujete žádosti o vycestování a cestovní příkazy podřízených.
+Každá služební cesta začíná žádostí. Bez schválené žádosti cestovní příkaz založit nejde.
 
-### 4.1 Přístup k dashboardu schvalování
+### 3.1 Vytvoření žádosti
 
-1. Klikněte na **Schvalování** v horní liště
-2. Zobrazí se seznam žádostí a příkazů čekajících na schválení
-3. Červené číslo u tlačítka "Schvalování" ukazuje počet čekajících položek
+1. V liště klikni na **Žádosti** a potom na **Nová žádost**.
+2. Vyplň:
+   - **Cíl cesty** – kam jedeš,
+   - **Odjezd** a **Příjezd** – datum a čas,
+   - **Doprava** – vlastní vozidlo, služební vozidlo, veřejná doprava nebo jiné,
+   - **Schvalovatel** – kdo žádost schválí (předvyplní se výchozí schvalovatel z profilu),
+   - **Důvod cesty**.
+3. Rozepsanou žádost si můžeš uložit tlačítkem **Uložit rozepsané**.
+4. Hotovou žádost pošli tlačítkem **Odeslat ke schválení**.
 
-### 4.2 Schvalování žádostí o vycestování
+### 3.2 Po odeslání
 
-#### Krok 1: Otevřete žádost
-
-1. V sekci **Schvalování** najděte žádost se stavem **Ke schválení**
-2. Klikněte na žádost pro zobrazení detailů
-
-#### Krok 2: Zkontrolujte údaje
-
-Zkontrolujte:
-- **Cíl cesty** - je cesta opodstatněná?
-- **Datum odjezdu a příjezdu** - jsou datumy v pořádku?
-- **Doprava** - je zvolený způsob dopravy vhodný?
-- **Účel cesty** - je účel jasně popsán?
-
-#### Krok 3: Schvalte nebo zamítněte
-
-**Pro schválení:**
-1. Klikněte na **Schválit**
-2. Žádost se označí jako **Schváleno**
-3. Zaměstnanec obdrží e-mail s potvrzením
-
-**Pro zamítnutí:**
-1. Klikněte na **Zamítnout**
-2. Zadejte důvod zamítnutí
-3. Zaměstnanec obdrží e-mail s důvodem
-
-### 4.3 Schvalování cestovních příkazů
-
-#### Krok 1: Otevřete cestovní příkaz
-
-1. V sekci **Schvalování** najděte příkaz se stavem **Ke schválení**
-2. Klikněte na příkaz pro zobrazení detailů
-
-#### Krok 2: Zkontrolujte údaje
-
-Zkontrolujte:
-- **Základní údaje** - datum, cíl, účel cesty
-- **Trasa** - jednotlivé úseky a km (včetně zahraničních úseků a použité měny)
-- **Náklady** - stravné, jízdné, ubytování (v CZK i v cizích měnách)
-- **Doklady** - jsou přiloženy všechny potřebné doklady? Kliknutím na doklad jej zobrazíte
-- **Výpočet** - je celková částka v pořádku?
-
-#### Krok 3: Schvalte, zamítněte nebo vraťte
-
-**Pro schválení:**
-1. Klikněte na **Schválit**
-2. Příkaz se označí jako **Schváleno**
-3. Zaměstnanec obdrží e-mail s potvrzením
-
-**Pro zamítnutí:**
-1. Klikněte na **Zamítnout**
-2. Zadejte důvod zamítnutí
-3. Zaměstnanec obdrží e-mail s důvodem
-
-**Pro vrácení k doplnění:**
-1. Klikněte na **Vrátit k doplnění**
-2. Zadejte co je třeba opravit
-3. Příkaz se vrátí zaměstnanci ve stavu **Vráceno k doplnění**
-
-### 4.4 Fáze schvalování
-
-Cestovní příkaz prochází těmito fázemi (záleží na konfiguraci firmy):
-
-1. **Manažer** - přímý nadřízený zaměstnance
-2. **Účetní** - kontrola formálních náležitostí (pokud je v systému)
-3. **Finální schvalovatel** - konečné schválení
-
-Jako schvalovatel vidíte vždy jen příkazy ve své fázi. Po vašem schválení postupuje příkaz do další fáze.
-
-### 4.5 E-mailová notifikace
-
-Obdržíte e-mail když:
-- Zaměstnanec odešle žádost ke schválení
-- Zaměstnanec odešle cestovní příkaz ke schválení
-- Zaměstnanec upraví a znovu odešle vrácený příkaz
+- Schvalovatel dostane e-mail a žádost uvidí v části **Schvalování**.
+- Při schválení určí **maximální dopravné** (jízdné a palivo dohromady). Uvidíš ho v žádosti i v cestovním příkazu.
+- Pokud žádost zamítne, musí uvést důvod. Ten ti přijde e-mailem.
 
 ---
 
-## 5. Pro účetní
+## 4. Cestovní příkaz
 
-Jako účetní kontrolujete schválené cestovní příkazy před exportem do Heliosu.
+### 4.1 Založení příkazu
 
-### 5.1 Přístup k dashboardu účetní
+Cestovní příkaz se zakládá **vždy ze schválené žádosti o cestu**. K jedné žádosti patří jen jeden příkaz.
 
-1. Klikněte na **Schvalování** v horní liště
-2. Zobrazí se příkazy čekající na kontrolu účetní
+1. Otevři **Žádosti** a vyber schválenou žádost.
+2. Klikni na **+ Založit cestovní příkaz**.
+3. Příkaz se otevře v části **Příkazy**. Cíl, účel a termín cesty se převezmou ze žádosti.
 
-### 5.2 Kontrola cestovního příkazu
+Další možnosti:
 
-#### Krok 1: Otevřete příkaz ke kontrole
+- Když v **Příkazech** nemáš vybraný žádný příkaz, můžeš použít tlačítko **Založit cestovní příkaz**. Aplikace nabídne schválené žádosti, ke kterým ještě příkaz není.
+- **Duplikovat** (v hlavičce otevřeného příkazu) zkopíruje jízdy a výdaje do nového příkazu. Je potřeba vybrat schválenou žádost bez příkazu.
+- **Vzory → Použít jako základ** vytvoří příkaz z vzorového příkazu (viz [4.8](#48-vzorové-cestovní-příkazy)).
 
-1. Najděte příkaz se stavem **Ke schválení** nebo fází **Účetní**
-2. Klikněte na příkaz
+Rozpracovaný příkaz se **ukládá průběžně sám**. Stav uložení vidíš v hlavičce příkazu.
 
-#### Krok 2: Zkontrolujte formální náležitosti
+### 4.2 Karty příkazu
 
-Zkontrolujte:
-- **Doklady** - jsou přiloženy všechny účtenky? Kliknutím doklad otevřete nebo stáhněte
-- **Částky** - souhlasí částky na dokladech s vyúčtováním?
-- **Výpočet stravného** - je správně vypočteno (včetně zahraničního)?
-- **Výpočet km náhrady** - je správně vypočteno?
-- **Středisko** - je správně přiřazeno?
-- **Účel cesty** - je jasně uveden pro účely Helios?
-- **Kurzy měn** - u zahraničních cest zkontrolujte použité kurzy
+Příkaz se vyplňuje na kartách:
 
-#### Krok 3: Schvalte nebo vraťte
+| Karta | Co obsahuje |
+|---|---|
+| **Cesta** | místo jednání, účel, navštívené firmy, spolucestující, předpokládané výdaje, záloha, datum vyúčtování a **schvalovatel tohoto příkazu** |
+| **Zaměstnanec** | tvoje údaje (předvyplněné z profilu) |
+| **Jízdy a výdaje** | jednotlivé jízdy, stravné a výdaje |
+| **Vozidlo** | údaje o autě – jen když jedeš vlastním nebo služebním vozidlem |
+| **Doklady** | přílohy (účtenky, faktury, jízdenky) |
+| **Souhrn** | přehled náhrad a částka k výplatě nebo k vrácení |
+| **Sazby** | sazby podle vyhlášky MPSV použité pro výpočet |
 
-**Pro schválení:**
-1. Klikněte na **Schválit**
-2. Příkaz postupuje finálnímu schvalovateli
-3. Po finálním schválení se příkaz označí jako **Připraveno k exportu**
+**Začátek a konec cesty** se doplňují podle jízd.
 
-**Pro vrácení:**
-1. Klikněte na **Vrátit k doplnění**
-2. Zadejte co je třeba opravit
-3. Příkaz se vrátí zaměstnanci
+### 4.3 Jízdy a výdaje
 
-### 5.3 Export do Heliosu
+Cestu zapiš jako jednotlivé jízdy (např. tam a zpět). U každé jízdy vyplň:
 
-#### Krok 1: Najděte příkazy k exportu
+- **Odjezd** a **Příjezd** – datum a čas,
+- **Odkud** a **Kam**,
+- **Firma / místo** a **Účel**,
+- **Doprava** – vlastní vozidlo, služební vozidlo, veřejná doprava nebo jiné,
+- **Kde jízda proběhla**:
+  - **V Česku** – počítá se tuzemské stravné,
+  - **V zahraničí** – počítá se zahraniční stravné (viz [4.5](#45-zahraniční-cesta)),
+  - **Soukromá část** – soukromá část cesty, neproplácí se,
+- **Kilometry** – u vlastního vozidla podle nich vznikne náhrada,
+- **Jízdné**, **Ubytování** a **Další výdaje** (parkovné, dálnice apod.) podle dokladů.
 
-1. Použijte filtr **Stav** → **Schváleno**
-2. Najděte příkazy se stavem exportu **Připraveno**
+Další jízdu přidáš tlačítkem **Přidat další jízdu**.
 
-#### Krok 2: Exportujte do Heliosu
+### 4.4 Stravné
 
-1. Otevřete příkaz
-2. Klikněte na **Exportovat do Heliosu**
-3. Aplikace:
-   - Odešle data do Heliosu
-   - Vytvoří PDF s cestovním příkazem
-   - Přiloží ho jako přílohu do Heliosu
-   - Označí příkaz jako **Naimportováno**
+Stravné se počítá samo podle délky cesty v jednotlivých dnech a podle sazeb vyhlášky MPSV (pásma 5–12 hodin, 12–18 hodin a nad 18 hodin). Aktuální částky najdeš na kartě **Sazby**.
 
-#### Krok 3: Zkontrolujte v Heliosu
+Pokud jsi měl(a) jídlo zdarma, zaškrtni v tabulce dnů u jízdy **Snídaně**, **Oběd** nebo **Večeře**. Stravné se za každé takové jídlo krátí podle vyhlášky.
 
-1. Přihlaste se do Heliosu
-2. Najděte vytvořený doklad (číslo dokladu je zobrazeno v aplikaci)
-3. Zkontrolujte že:
-   - Data jsou správně přenesena
-   - PDF příloha je přiložena
-   - Částky souhlasí
+### 4.5 Zahraniční cesta
 
-**Poznámka:** Export je jednosměrný - změny v Heliosu se nepromítnou zpět do aplikace.
+1. U jízdy v zahraničí nastav **Kde jízda proběhla → V zahraničí**.
+2. Vyber **zemi**. Měna, sazba zahraničního stravného i kurz se doplní automaticky z Heliosu.
+3. Výdaje zapiš do polí v cizí měně, např. **Jízdné (EUR)**, **Ubytování (EUR)**, **Ostatní (EUR)**. Na koruny se přepočtou samy.
 
-#### Krok 4: Reset importu (opakování exportu)
+Část cesty po Česku (např. cestu na hranice) zapiš jako samostatnou jízdu **V Česku**.
 
-Pokud byl export neúspěšný nebo je třeba příkaz opakovaně exportovat:
+### 4.6 Vozidlo
 
-1. Otevřete naimportovaný příkaz
-2. Klikněte na **Reset importu**
-3. Příkaz se vrátí do stavu **Připraveno k exportu**
-4. Export lze provést znovu
+Karta **Vozidlo** se řídí dopravou, kterou máš u jízd:
 
-**Upozornění:** Reset importu smaže vazbu na původní doklad v Heliosu. Zkontrolujte stav v Heliosu před resetem.
+- **Vlastní vozidlo** – vyber uložené vozidlo z profilu (**Použít uložené vozidlo**) nebo vyplň údaje ručně: značku, SPZ, obsah motoru, spotřebu a sazbu za km. Cenu paliva můžeš počítat **Dle vyhlášky**, nebo **Dle dokladu**. Náhrada = základní sazba za km + náhrada za palivo.
+- **Služební vozidlo** – vyplň jen **SPZ služebního vozidla**. Náhrada za km se nepočítá.
+- **Bez auta** (vlak, autobus, letadlo…) – karta je neaktivní a do Heliosu se žádné vozidlo nepředává.
 
-### 5.4 Náhled příkazu pro Helios
+### 4.7 Doklady
 
-Před exportem si můžete prohlédnout jak bude příkaz vypadat v Heliosu:
+Na kartě **Doklady** přidáš přílohu tlačítkem **+ Přidat přílohu**. Vyplň typ dokladu, typ výdaje, datum, částku, měnu a popis a vyber soubor (obrázek, PDF, Word, Excel, max. 10 MB). Ulož tlačítkem **Uložit přílohu**.
 
-1. Otevřete příkaz
-2. Klikněte na **Náhled Helios** (nebo použijte URL náhledu)
-3. Zobrazí se HTML náhled cestovního příkazu ve formátu pro Helios
-4. Náhled obsahuje i přiložené doklady
+### 4.8 Vzorové cestovní příkazy
 
-### 5.5 Úprava cizích příkazů
+V části **Vzory** najdeš vzorově vyplněný tuzemský a zahraniční příkaz. Ukazují, jak správně zapsat jízdy, stravné, náhrady za km i kurz.
 
-Účetní může upravovat příkazy jiných zaměstnanců:
+Tlačítko **Použít jako základ** vytvoří nový příkaz předvyplněný jízdami ze vzoru. I tady je potřeba vybrat schválenou žádost bez příkazu. Data a kilometry pak uprav podle skutečnosti.
 
-1. Najděte příkaz v seznamu
-2. Otevřete ho
-3. Upravte údaje (km, částky, doklady)
-4. Změny se automaticky ukládají
-5. Můžete příkaz odeslat ke schválení
+### 4.9 Tisk a PDF
 
-**Upozornění:** Buďte opatrní při úpravách - změny jsou trvalé.
+Otevři příkaz a klikni v liště na **Tisk**. V dialogu tisku prohlížeče můžeš zvolit tiskárnu nebo **Uložit jako PDF**.
 
 ---
 
-## 6. Pro administrátory
+## 5. Předání ke schválení a vrácení do úprav
 
-Jako administrátor spravujete uživatele a nastavení aplikace.
+### 5.1 Předání ke schválení
 
-### 6.1 Správa uživatelů
+Až máš vše vyplněné, klikni v hlavičce příkazu na **Předat ke schválení**. Aplikace zkontroluje, že je vybraný schvalovatel. Vlastní příkaz si schválit nemůžeš.
 
-#### Krok 1: Přejděte do správy uživatelů
+Příkaz pak postupně projde:
 
-1. Klikněte na **Uživatelé** v horní liště
-2. Zobrazí se seznam všech uživatelů
+1. **Kontrolou účetní**,
+2. **Předschválením vedoucím** (schvalovatel z karty Cesta),
+3. **Definitivním schválením**.
 
-#### Krok 2: Přidejte nového uživatele
+Během schvalování příkaz upravovat nemůžeš.
 
-1. Klikněte na **+ Nový uživatel**
-2. Vyplňte údaje:
-   - **Jméno** - celé jméno (např. "Jan Novák")
-   - **E-mail** - přihlašovací e-mail
-   - **Heslo** - počáteční heslo (uživatel si ho změní po přihlášení)
-   - **Osobní číslo** - evidenční číslo zaměstnance
-   - **Středisko** - organizační jednotka
-   - **Adresa** - adresa bydliště
-   - **Telefon** - kontaktní telefon
+### 5.2 Když ti příkaz někdo vrátí
 
-3. Přiřaďte role:
-   - ☐ **Schvalovatel** - může schvalovat žádosti a příkazy
-   - ☐ **Účetní** - může kontrolovat a exportovat do Heliosu
-   - ☐ **Administrátor** - může spravovat uživatele
+Účetní, vedoucí i definitivní schvalovatel ti mohou příkaz **vrátit k doplnění** s komentářem. Příkaz se vrátí do stavu **Rozpracováno**, v seznamu bude označený a nahoře v detailu uvidíš, co je potřeba opravit. Po opravě ho znovu předej ke schválení – projde celým schvalováním znovu.
 
-4. Nastavte schvalovatele:
-   - **Nadřízený schvalovatel** - schvaluje žádosti a první fázi příkazů
-   - **Finální schvalovatel** - schvaluje finální fázi příkazů
+### 5.3 Vrácení do úprav
 
-5. Klikněte na **Uložit**
+Pokud v odeslaném příkazu najdeš chybu, můžeš si ho sám vrátit tlačítkem **Vrátit do úprav** v hlavičce příkazu. Jde to ve stavech **Ke schválení / Kontrola účetní**, **Předschváleno**, **Schváleno** i **Zamítnuto**.
 
-#### Krok 3: Upravte existujícího uživatele
+- Rozběhnuté schvalování se zruší a příkaz se vrátí do stavu **Rozpracováno**.
+- U schváleného příkazu se zároveň stáhne z předání do Heliosu.
+- Po opravě ho znovu předej ke schválení – projde celým schvalováním znovu.
 
-1. V seznamu uživatelů najděte uživatele
-2. Klikněte na něj
-3. Upravte údaje
-4. Klikněte na **Uložit**
-
-#### Krok 4: Deaktivujte uživatele
-
-1. Otevřete uživatele
-2. Odškrtněte **Aktivní**
-3. Uživatel se nebude moci přihlásit
-4. Jeho příkazy zůstanou v systému
-
-**Tip:** Nemazejte uživatele - raději je deaktivujte. Zachováte historii jejich příkazů.
-
-### 6.2 Správa vozidel
-
-Administrátor může spravovat vozidla všech uživatelů:
-
-1. V profilu uživatele přejděte na **Vozidla**
-2. Přidejte nebo upravte vozidlo:
-   - **SPZ** - registrační značka
-   - **Značka/model** - např. "Škoda Octavia"
-   - **Objem motoru** - v cm³
-   - **Druh paliva** - benzín, nafta, CNG, atd.
-   - **Spotřeba** - průměrná spotřeba v l/100km
-   - **Cena paliva** - podle vyhlášky nebo vlastní
-
-### 6.3 Správa sazeb
-
-#### Základní sazby (pro celou firmu)
-
-1. Přejděte do **Nastavení** (ikona ozubeného kola)
-2. Upravte:
-   - **Tuzemské stravné** - základní sazba na den
-   - **Zahraniční stravné** - podle zemí (načítá se z Heliosu)
-   - **Základní km sazba** - náhrada za km pro osobní vozy
-   - **Ceny pohonných hmot** - podle vyhlášky MF
-
-3. Změny se projeví u všech nových příkazů
-
-**Poznámka:** Změna sazeb neovlivní již vytvořené příkazy - ty si uchovávají původní sazby.
-
-### 6.4 Monitor sazeb
-
-Aplikace automaticky sleduje platnost zákonných sazeb (stravné, km náhrady, ceny paliv). Pokud jsou sazby zastaralé nebo se změní vyhláška, zobrazí se upozornění.
-
-1. Přejděte do **Nastavení** → **Monitor sazeb**
-2. Uvidíte stav kontroly sazeb:
-   - Datum poslední kontroly
-   - Zda jsou sazby aktuální
-   - Případné změny oproti předchozím sazbám
-3. Pro ruční spuštění kontroly klikněte na **Zkontrolovat sazby**
-
-**Poznámka:** Automatická kontrola sazeb probíhá při každém načtení aplikace.
-
-### 6.5 Synchronizace s ERP (Helios)
-
-Administrátor může spustit synchronizaci dat z Heliosu:
-
-#### Synchronizace uživatelů a vozidel
-
-1. Přejděte do **Nastavení** → **ERP synchronizace**
-2. Klikněte na **Synchronizovat z Heliosu**
-3. Aplikace načte:
-   - Aktuální údaje zaměstnanců (jméno, středisko, osobní číslo)
-   - Přidělená vozidla
-   - Role a oprávnění
-
-#### Synchronizace sazeb a kurzů
-
-- Sazby zahraničního stravného jsou načítány automaticky z Heliosu při každém použití
-- Kurzy měn se načítají vždy k datu úseku zahraniční cesty
-- Ruční obnovení: **Nastavení** → **Monitor sazeb** → **Zkontrolovat sazby**
+Příkaz, který už si účetní převzala do Heliosu (**Předáno do účetnictví**), vrátit nejde.
 
 ---
 
-## 7. Stavy cestovních příkazů
+## 6. Pro schvalovatele
 
-### 7.1 Životní cyklus žádosti
+### 6.1 Schvalování
+
+V liště klikni na **Schvalování**. Číslo u tlačítka ukazuje, kolik úkolů čeká. Najdeš tu:
+
+- **Žádosti o cestu**, které ti zaměstnanci poslali,
+- **Cestovní příkazy** čekající na tvoje předschválení,
+- **Upozornění** a přehled (počet příkazů, částka k proplacení, položky po termínu).
+
+Seznam obnovíš tlačítkem **Obnovit**.
+
+### 6.2 Žádosti o cestu
+
+U žádosti zkontroluj cíl, termín, dopravu a důvod cesty a:
+
+- **Schválit** – před schválením musíš vyplnit **maximální dopravné** (např. 2 000 Kč),
+- **Zamítnout** – musíš napsat důvod, žadatel ho dostane e-mailem.
+
+### 6.3 Předschválení cestovního příkazu
+
+U příkazu klikni na **Zkontrolovat**. Uvidíš jízdy, výdaje, doklady, výpočet a porovnání s maximálním dopravným ze žádosti. Potom zvol:
+
+- **Předschválit** – příkaz jde k definitivnímu schválení,
+- **Vrátit k doplnění** – s povinným komentářem, příkaz se vrátí žadateli do úprav,
+- **Zamítnout** – s povinným důvodem.
+
+---
+
+## 7. Pro účetní
+
+Jako účetní děláš první kontrolu každého odeslaného příkazu. Úkoly vidí všichni uživatelé s rolí **Účetní** a vyřídit je stačí jednomu z nich. Nová účetní uvidí čekající příkazy hned po přidělení role.
+
+### 7.1 Kontrola účetní
+
+1. V **Schvalování** vyber příkaz v kroku **Kontrola účetní** a klikni na **Zkontrolovat**.
+2. Zkontroluj doklady, částky, stravné, náhradu za km, středisko a u zahraničních cest kurzy.
+3. Drobnosti můžeš opravit sama tlačítkem **Upravit před schválením** a příkaz pak znovu předat ke schválení.
+4. Rozhodni:
+   - **Schválit kontrolu účetní** – příkaz jde vedoucímu k předschválení,
+   - **Vrátit k doplnění** – s povinným komentářem, příkaz se vrátí žadateli.
+
+### 7.2 Převzetí do Heliosu
+
+Definitivně schválené příkazy se automaticky objeví v přehledu příkazů k importu v Heliosu (včetně dokladů a údajů o vozidle). Import provedeš v Heliosu. Po převzetí se příkaz v aplikaci označí **Předáno do účetnictví** a dál se už nemění.
+
+U cest bez auta se do Heliosu SPZ ani údaje o palivu nepředávají. U služebního vozidla se předá jen jeho SPZ.
+
+---
+
+## 8. Pro definitivního schvalovatele
+
+Definitivní schvalovatel (role **Definitivní schvalovatel**) dělá poslední krok schválení. Teprve potom jde příkaz do Heliosu.
+
+1. V **Schvalování** vyber příkaz v kroku **Definitivní schválení** a klikni na **Zkontrolovat**.
+2. Rozhodni:
+   - **Definitivně schválit** – příkaz je schválený a připravený k převzetí do Heliosu,
+   - **Vrátit k doplnění** – s povinným komentářem,
+   - **Zamítnout** – s povinným důvodem.
+
+Vlastní příkaz definitivně schválit nemůžeš. Nemůže ho schválit ani ten, kdo ho předschválil – musí ho schválit někdo jiný s touto rolí.
+
+---
+
+## 9. Pro administrátory
+
+### 9.1 Správa uživatelů
+
+V liště klikni na **Uživatelé**. Uživatele najdeš polem **Hledat uživatele**. Uživatelé z Heliosu se do aplikace načítají automaticky, ručně zakládáš jen účty mimo Helios (**Nový uživatel**).
+
+U uživatele nastavíš:
+
+- **Účet a role** – jméno, e-mail, login, **Aktivní účet** a role:
+  - **Zaměstnanec** – zakládá žádosti a příkazy,
+  - **Schvalovatel** – schvaluje žádosti a předschvaluje příkazy,
+  - **Účetní** – kontroluje příkazy jako první krok schválení,
+  - **Definitivní schvalovatel** – definitivně schvaluje příkazy před Heliosem,
+  - **Administrátor** – spravuje uživatele,
+- **Heslo / Nové heslo** – jen u účtů mimo Helios. U uživatelů z Heliosu je místo hesla uvedeno, že se přihlašují heslem do Orcy / Heliosu,
+- **Údaje do cestovního příkazu** – organizace, osobní číslo, středisko, útvar, telefon, pracovní doba, výchozí doprava, bydliště,
+- **Výchozí schvalování** – výchozí schvalovatel, manažer a účetní,
+- **Vozidla zaměstnance**.
+
+Uživatele, který už nepracuje, nemaž – zruš mu **Aktivní účet**. Jeho příkazy v aplikaci zůstanou.
+
+Úkoly ke schválení se přepočítávají podle aktuálních rolí. Když přidáš roli Účetní nebo Definitivní schvalovatel, nový uživatel hned uvidí čekající příkazy.
+
+### 9.2 Sazby
+
+Sazby stravného, náhrady za km a cen paliv podle vyhlášky MPSV jsou na kartě **Sazby** v příkazu. Tlačítkem **Zkontrolovat vyhlášku na MPSV** ověříš, jestli nevyšla nová vyhláška. Zahraniční stravné a kurzy se berou z Heliosu.
+
+---
+
+## 10. Stavy žádostí a příkazů
+
+### 10.1 Žádost o cestu
 
 ```
-Rozpracováno → Ke schválení → Schváleno/Zamítnuto
+Rozpracováno → Ke schválení → Schváleno
+                            → Zamítnuto
 ```
 
-**Rozpracováno** - žádost je vytvořena ale ještě neodeslána
-**Ke schválení** - žádost čeká na schválení nadřízeným
-**Schváleno** - žádost byla schválena, lze založit cestovní příkaz
-**Zamítnuto** - žádost byla zamítnuta
-
-### 7.2 Životní cyklus cestovního příkazu
+### 10.2 Cestovní příkaz
 
 ```
-Rozpracováno → Ke schválení → [Kontrola účetní] → [Finální schválení] → Schváleno → Naimportováno → Uzavřeno
-                    ↓
-              Vráceno k doplnění → Rozpracováno
-                    ↓
-                Zamítnuto
+Rozpracováno → Kontrola účetní → Ke schválení → Předschváleno → Schváleno → Předáno do účetnictví
+      ↑               │                │               │             │
+      └───────────────┴── vrácení k doplnění nebo vrácení do úprav ──┘
+                                       │               │
+                                       └── Zamítnuto ──┘
 ```
 
-**Rozpracováno** - příkaz je vytvořen ale ještě neodeslán
+| Stav | Význam |
+|---|---|
+| **Rozpracováno** | příkaz připravuješ, můžeš ho volně upravovat |
+| **Kontrola účetní** | čeká na kontrolu účetní |
+| **Ke schválení** | čeká na předschválení vedoucím |
+| **Předschváleno** | vedoucí předschválil, čeká na definitivní schválení |
+| **Schváleno** | definitivně schváleno, připraveno k převzetí do Heliosu |
+| **Předáno do účetnictví** | účetní příkaz převzala do Heliosu, dál se nemění |
+| **Zamítnuto** | příkaz nebyl schválen, důvod přišel e-mailem |
 
-**Ke schválení** - příkaz čeká na schválení v jedné z fází:
-- **Manažer** - schvaluje přímý nadřízený
-- **Účetní** - kontroluje účetní (pokud je v systému)
-- **Finální schvalovatel** - konečné schválení
+### 10.3 Vyhledávání a filtr
 
-**Vráceno k doplnění** - příkaz byl vrácen k opravě, zaměstnanec může upravit a znovu odeslat
-
-**Schváleno** - příkaz prošel všemi schvalovacími fázemi
-
-**Naimportováno** - příkaz byl exportován do Heliosu
-
-**Uzavřeno** - příkaz je finálně uzavřen (po výplatě zaměstnanci)
-
-**Zamítnuto** - příkaz byl zamítnut schvalovatelem
-
-### 7.3 Barevné označení stavů
-
-- 🟡 **Žlutá** - Rozpracováno (draft)
-- 🔵 **Modrá** - Ke schválení (submitted)
-- 🟠 **Oranžová** - Vráceno k doplnění (returned)
-- 🟢 **Zelená** - Schváleno (approved)
-- 🟣 **Fialová** - Naimportováno (imported)
-- ⚫ **Šedá** - Uzavřeno (closed)
-- 🔴 **Červená** - Zamítnuto (rejected)
+Nad seznamem příkazů je pole **Hledat** (číslo, jméno, účel, cíl, středisko – nezáleží na velikosti písmen ani diakritice) a filtr **Stav**. Příkazy jsou seřazené od naposledy upraveného.
 
 ---
 
-## 8. Vyhledávání a filtrování
+## 11. Často kladené otázky
 
-### 8.1 Vyhledávání v seznamu cestovních příkazů
+**Musím si zakládat účet?**
+Ne. Přihlásíš se jménem a heslem do Orcy nebo Heliosu.
 
-V levém panelu se seznamem příkazů je dostupné vyhledávání:
+**Zapomněl(a) jsem heslo.**
+Heslo se mění v Orce nebo Heliosu. Když si nevíš rady, napiš na it@oresi.cz nebo volej 323 666 272.
 
-1. Klikněte do pole **Hledat...**
-2. Zadejte hledaný text - prohledávají se:
-   - Číslo příkazu
-   - Jméno zaměstnance
-   - Účel cesty
-   - Cíl cesty
-   - Středisko
+**Můžu založit cestovní příkaz bez žádosti?**
+Ne. Nejdřív musí být schválená žádost o cestu.
 
-Vyhledávání pracuje bez ohledu na velikost písmen a diakritiku.
+**Můžu upravit příkaz, který jsem už odeslal(a)?**
+Ano, tlačítkem **Vrátit do úprav** – dokud ho účetní nepřevzala do Heliosu. Po opravě ho znovu předej ke schválení.
 
-### 8.2 Filtrování podle stavu
+**Proč je karta Vozidlo šedá?**
+Protože u žádné jízdy nemáš vlastní ani služební vozidlo. Vozidlo se vyplňuje jen u cest autem.
 
-1. Nad seznamem příkazů vyberte filtr **Stav**
-2. Zvolte stav:
-   - **Vše** - zobrazí všechny příkazy
-   - **Rozpracováno**
-   - **Ke schválení**
-   - **Vráceno k doplnění**
-   - **Schváleno**
-   - **Naimportováno**
-   - **Uzavřeno**
-   - **Zamítnuto**
+**Jak poznám, kde se můj příkaz schvaluje?**
+Podle stavu v seznamu a v hlavičce příkazu (Kontrola účetní, Ke schválení, Předschváleno, Schváleno). Při každém kroku dostaneš e-mail.
 
-### 8.3 Řazení
+**Co když jsem měl(a) jídlo zdarma?**
+Zaškrtni ho v tabulce dnů u jízdy (snídaně, oběd, večeře). Stravné se krátí podle vyhlášky.
 
-Příkazy jsou automaticky řazeny od nejnovějšího. Schvalovací dashboard zobrazuje maximálně 50 čekajících položek.
+**Jaký kurz se použije u zahraniční cesty?**
+Kurz z Heliosu k datu jízdy. Vidíš ho u jízdy i na kartě Cesta.
 
----
+**Ztratil(a) jsem rozpracovaný příkaz.**
+Příkazy se ukládají na server. Najdeš ho v **Příkazech** ve stavu Rozpracováno na jakémkoli počítači.
 
-## 9. Často kladené otázky
-
-### 9.1 Registrace a přihlášení
-
-**Q: Jak se zaregistruji?**
-A: Na přihlašovací obrazovce klikněte na **Vytvořit účet**, vyplňte jméno, e-mail a heslo (min. 8 znaků) a potvrďte heslo. Po odeslání formuláře obdržíte ověřovací e-mail.
-
-**Q: Nedostal jsem ověřovací e-mail, co mám dělat?**
-A: Zkontrolujte složku **Spam / Nevyžádaná pošta**. Pokud e-mail není ani tam, kontaktujte administrátora – ten může účet aktivovat ručně.
-
-**Q: Ověřovací odkaz mi nefunguje (vypršel).**
-A: Ověřovací odkaz má omezenou platnost 24 hodin. Pokud vypršel, kontaktujte administrátora, který vám zašle nový nebo účet aktivuje přímo.
-
-**Q: Zapomněl jsem heslo.**
-A: Kontaktujte administrátora aplikace – ten vám nastaví nové heslo.
-
-**Q: Dostanu účet automaticky nebo se musím registrovat?**
-A: Záleží na nastavení firmy. Administrátor může účet vytvořit přímo, v takovém případě vám sdělí přihlašovací údaje a registraci přeskočte. Pokud účet nemáte, použijte tlačítko **Vytvořit účet** na přihlašovací obrazovce.
-
-### 9.3 Obecné otázky
-
-**Q: Mohu vytvořit cestovní příkaz bez schválené žádosti?**
-A: Ne. Cestovní příkaz lze vytvořit pouze ze schválené žádosti o vycestování. Nejdřív musíte vytvořit a nechat schválit žádost.
-
-**Q: Mohu upravit cestovní příkaz po odeslání?**
-A: Ne. Po odeslání ke schválení nemůžete příkaz upravovat. Pokud je třeba něco opravit, požádejte schvalovatele o vrácení k doplnění.
-
-**Q: Jak dlouho trvá schválení?**
-A: Záleží na schvalovateli. Ten obdrží e-mail s notifikací. Průměrně 1-2 dny.
-
-**Q: Kam se ukládají data?**
-A: Data se ukládají na serveru. Jsou dostupná z jakéhokoli počítače po přihlášení.
-
-**Q: Jak poznám v jaké fázi schvalování je můj příkaz?**
-A: V detailu příkazu je zobrazen aktuální stav a fáze schvalování. Při každé změně fáze obdržíte e-mail.
-
-### 9.4 Výpočet náhrad
-
-**Q: Jak se počítá stravné?**
-A: Stravné se počítá automaticky podle délky úseku cesty:
-- 5-12 hodin: částečné stravné (1/3 denní sazby)
-- 12-18 hodin: zvýšené stravné (2/3 denní sazby)
-- Nad 18 hodin: plné stravné (100% denní sazby)
-
-**Q: Jak se počítá zahraniční stravné?**
-A: Zahraniční stravné se počítá ve stejných pásmech jako tuzemské, ale v měně příslušné země. Sazby jsou přebírány z Heliosu a jsou specifické pro každou zemi. Výsledná částka se přepočítá na CZK aktuálním kurzem.
-
-**Q: Co když mi zaměstnavatel poskytl jídlo zdarma?**
-A: Zaškrtněte "Jídlo zdarma" u příslušného úseku. Stravné se automaticky sníží.
-
-**Q: Jak se počítá náhrada za použití osobního vozidla?**
-A: Náhrada se skládá ze dvou částí:
-- **Základní sazba** - podle objemu motoru (např. 5,90 Kč/km)
-- **Pohonné hmoty** - podle spotřeby a ceny paliva
-
-**Q: Můžu si zadat vlastní cenu paliva?**
-A: Ano, ve vozidlu můžete změnit režim z "Podle vyhlášky" na "Vlastní cena" a zadat aktuální cenu za kterou jste tankovali.
-
-**Q: Jaký kurz se použije pro přepočet zahraničních výdajů?**
-A: Kurz se načítá z Heliosu vždy k datu příslušného úseku cesty.
-
-### 9.5 Doklady
-
-**Q: Jaké doklady musím přiložit?**
-A: Všechny doklady prokazující náklady:
-- Účtenky za ubytování
-- Jízdenky (vlak, autobus, letadlo)
-- Účtenky za parkovné
-- Dálniční známky
-- Ostatní náklady související s cestou
-
-**Q: V jakém formátu můžu nahrát doklady?**
-A: PDF, JPG, PNG. Maximální velikost 10 MB na soubor.
-
-**Q: Co když nemám účtenku?**
-A: Pokud nemáte doklad, napište do poznámky důvod. Schvalovatel rozhodne zda náklad uzná.
-
-**Q: Mohu doklad smazat po odeslání příkazu?**
-A: Ne, po odeslání ke schválení nelze doklady mazat. Požádejte schvalovatele o vrácení k doplnění.
-
-**Q: Jak zobrazím přiložený doklad?**
-A: V záložce **Doklady** klikněte na ikonu oka (náhled) pro zobrazení přímo v aplikaci, nebo na ikonu stahování pro uložení souboru.
-
-### 9.6 Zahraniční cesty
-
-**Q: Jak nastavím zahraniční úsek trasy?**
-A: Při přidávání úseku trasy zvolte typ **Zahraniční** a vyberte příslušnou zemi. Aplikace automaticky načte sazby stravného a kurz měny.
-
-**Q: Co je soukromý úsek?**
-A: Soukromý úsek označuje část cesty, která není pracovní (např. návštěva rodiny v rámci pracovní cesty). Za soukromý úsek se neposkytují žádné náhrady.
-
-**Q: Kde vidím přepočet zahraničních výdajů na CZK?**
-A: V záložce **Souhrn** je přehled výdajů v CZK. U příkazů s zahraničními úseky jsou navíc zobrazeny souhrny pro jednotlivé měny (EUR, USD, atd.).
-
-### 9.7 Technické problémy
-
-**Q: Aplikace mi nefunguje, co mám dělat?**
-A: Zkuste:
-1. Obnovit stránku (Ctrl+F5)
-2. Vymazat cache prohlížeče
-3. Zkusit jiný prohlížeč
-4. Kontaktovat IT podporu
-
-**Q: Ztratil jsem rozpracovaný příkaz, kde ho najdu?**
-A: Data se ukládají na serveru. Příkaz najdete v seznamu příkazů ve stavu "Rozpracováno" na jakémkoli počítači po přihlášení.
-
-**Q: Nemohu se přihlásit, co mám dělat?**
-A: Zkontrolujte:
-1. Správnost e-mailu a hesla
-2. Kontaktujte administrátora - možná je účet deaktivovaný
-3. Zkuste reset hesla (pokud je funkce dostupná)
-
-**Q: Export do Heliosu selhal, co mám dělat?**
-A: Kontaktujte účetní nebo administrátora. Ti mohou provést reset importu a export zopakovat.
-
-### 9.8 Nápověda v aplikaci
-
-**Q: Kde najdu nápovědu přímo v aplikaci?**
-A: U většiny polí je ikona **?** (otazník). Klikněte na ni a zobrazí se kontextová nápověda pro dané pole.
+**Aplikace se chová divně.**
+Obnov stránku klávesami Ctrl+F5. Když to nepomůže, kontaktuj IT podporu.
 
 ---
 
 ## Kontakt a podpora
 
-**IT podpora:**
-E-mail: it@oresi.cz
-Telefon: +420 XXX XXX XXX
+**IT Oresi:** it@oresi.cz, tel. 323 666 272
 
-**Administrátor aplikace:**
-Jméno: [Administrátor]
-E-mail: [e-mail]
-
-**Vývojář aplikace:**
-Zynaptec
-Web: www.zynaptec.cz
+**Vývojář aplikace:** Zynaptec, www.zynaptec.cz
 
 ---
 
-**Konec manuálu**
-
-_Verze 1.2 | © 2026 Oresi United Kitchens | Vytvořil: Zynaptec_
+_Verze 2.0 | © 2026 Oresi United Kitchens | Vytvořil: Zynaptec_

@@ -2787,7 +2787,7 @@ async function saveProfileFromForm(successMessage = "Profil byl uložen.") {
 async function syncProfileWithErp() {
   const personalNumber = els.form.querySelector('[data-profile-field="personal_number"]')?.value.trim() || "";
   if (!personalNumber) {
-    profileState.message = "Nejdřív vypl ? osobní číslo.";
+    profileState.message = "Nejdřív vyplň osobní číslo.";
     renderProfile();
     return;
   }
@@ -2830,7 +2830,7 @@ async function syncProfileWithErp() {
 }
 
 function erpSyncErrorMessage(code, detail = "") {
-  if (code === "missing_personal_number") return "Nejdřív vypl ? osobní číslo.";
+  if (code === "missing_personal_number") return "Nejdřív vyplň osobní číslo.";
   if (code === "erp_employee_not_found") return "V ERP Helios nebyl nalezen zaměstnanec s tímto osobním číslem.";
   if (code === "personal_number_exists") return "Toto osobní číslo už je zadané u jiného uživatele v databázi cestovních příkazů.";
   if (code === "erp_error") return `ERP Helios teď nelze načíst.${detail ? ` Detail: ${detail}` : ""}`;
@@ -5272,6 +5272,18 @@ function optionsHtml(options, value) {
   }).join("");
 }
 
+const RETURNABLE_ORDER_STATUSES = ["submitted", "preapproved", "approved", "rejected"];
+
+function returnToDraftConfirmText(order) {
+  if (order.status === "approved") {
+    return "Příkaz je už definitivně schválený. Po vrácení do úprav se stáhne z předání do Heliosu a po opravě musí znovu projít celým schvalováním (kontrola účetní, předschválení, definitivní schválení).";
+  }
+  if (order.status === "rejected") {
+    return "Příkaz se vrátí do stavu Rozpracováno. Po opravě ho můžeš znovu předat ke schválení.";
+  }
+  return "Rozběhnuté schvalování se zruší. Po opravě musí příkaz znovu projít celým schvalováním (kontrola účetní, předschválení, definitivní schválení).";
+}
+
 function workflowButtons(order) {
   const buttons = [];
   if (isImportedOrder(order)) {
@@ -5280,7 +5292,14 @@ function workflowButtons(order) {
   if (order.status === "draft" || order._editingAsAccountant) {
     buttons.push(button("submit", "Předat ke schválení"));
   }
-  if (order.status === "submitted" && !API_ENABLED) {
+  if (API_ENABLED) {
+    // Vlastnik si muze prikaz vratit do uprav, dokud neni prevzaty do Heliosu
+    if (!order._editingAsAccountant && ownsOrder(order) && RETURNABLE_ORDER_STATUSES.includes(order.status)) {
+      buttons.push(button("return-to-draft", "Vrátit do úprav"));
+    }
+    return buttons.join("");
+  }
+  if (order.status === "submitted") {
     buttons.push(button("approve", "Schválit"));
     buttons.push(button("return", "Vrátit"));
     buttons.push(button("reject", "Zamítnout", "danger"));
@@ -5912,6 +5931,17 @@ async function handleFormClick(event) {
   } else if (API_ENABLED && action === "return" && !["approved", "preapproved"].includes(order.status)) {
     appAlert("Vrácení ke schvalování se provádí jen ve frontě vybraného schvalovatele.");
     return;
+  } else if (API_ENABLED && action === "return-to-draft") {
+    if (isImportedOrder(order)) {
+      appAlert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
+      return;
+    }
+    const confirmed = await appConfirm(returnToDraftConfirmText(order), { title: "Vrátit do úprav", confirmText: "Vrátit do úprav" });
+    if (!confirmed) return;
+    const returned = await returnOrderToDraft(order);
+    if (!returned) return;
+    applyWorkflowAction(order, "return");
+    showToast(`Cestovní příkaz ${displayOrderNumber(order)} je zpět v úpravách.`, "success", 5000);
   } else if (API_ENABLED && action === "return" && ["approved", "preapproved"].includes(order.status)) {
     if (isImportedOrder(order)) {
       appAlert("Cestovní příkaz už je naimportovaný do Heliosu a nejde ho vrátit do úprav.");
@@ -6132,10 +6162,9 @@ function alignTripDatesWithLines(order, lines) {
   });
   if (!first || !last || !order.trip) return false;
   const changed = dateMinuteKey(order.trip.startAt) !== first.key || dateMinuteKey(order.trip.endAt) !== last.key;
-  if (changed) {
-    order.trip.startAt = first.value;
-    order.trip.endAt = last.value;
-  }
+  // Prepsat vzdy: datum ze zadosti muze mit casovou zonu a server ho pak porovnava jinak nez casy jizd
+  order.trip.startAt = first.value;
+  order.trip.endAt = last.value;
   return changed;
 }
 
