@@ -2243,6 +2243,36 @@ textarea:focus {
   flex: 1;
 }
 
+/* Help video */
+.help-video {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  overflow: hidden;
+  background: var(--pale, #f3f7fc);
+}
+
+.help-video-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 12px 16px;
+  color: var(--ink);
+}
+
+.help-video-title span {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.help-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0f2f7a;
+}
+
 /* Help Sections */
 .help-section {
   border: 1px solid var(--line);
@@ -3363,11 +3393,13 @@ label > span:first-child,
   .top-actions > .nav-more-btn { order: 5; display: inline-flex; }
   .top-actions > #adminModeBtn,
   .top-actions > #samplesModeBtn,
+  .top-actions > #videoGuideBtn,
   .top-actions > #logoutBtn { order: 6; }
 
   /* vedlejsi polozky jsou skryte, dokud se neotevre "Dalsi" (pak vytvori druhou radu) */
   body:not(.nav-more-open) .top-actions > #adminModeBtn,
   body:not(.nav-more-open) .top-actions > #samplesModeBtn,
+  body:not(.nav-more-open) .top-actions > #videoGuideBtn,
   body:not(.nav-more-open) .top-actions > #logoutBtn {
     display: none;
   }
@@ -3754,6 +3786,7 @@ body[data-app-mode]:not([data-app-mode="orders"]) .sidebar .filters {
 
   .nav-more-open .top-actions > #adminModeBtn,
   .nav-more-open .top-actions > #samplesModeBtn,
+  .nav-more-open .top-actions > #videoGuideBtn,
   .nav-more-open .top-actions > #logoutBtn {
     grid-row: 1;
   }

@@ -5093,6 +5093,65 @@ def validate_submit_business_fields(trip: dict, lines: list[dict]) -> tuple[str,
     return "", {}
 
 
+def _float_or_zero(value) -> float:
+    try:
+        return float(str(value).replace(",", ".")) if value not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def validate_decree_fuel_prices(order: dict, trip: dict, lines: list[dict]) -> tuple[str, dict]:
+    """Cena PHM v rezimu "dle vyhlasky" musi odpovidat vyhlasce platne ke dni zacatku cesty."""
+    uses_private_car = any(
+        str(line.get("transport") or "private_car") == "private_car" and _float_or_zero(line.get("km")) > 0
+        for line in lines
+    )
+    if not uses_private_car:
+        return "", {}
+    rate_date = str((trip or {}).get("startAt") or "")[:10]
+    if not rate_date:
+        return "", {}
+    rate = get_current_rate_set(rate_date) or {}
+    decree_prices = rate.get("fuelPrices") or {}
+    if not decree_prices:
+        return "", {}
+    vehicle = order.get("vehicle") or {}
+    # doklad o tankovani ze dne jizdy ma prednost pred vyhlaskou (stejne jako ve vypoctu)
+    line_dates = {str(line.get("startAt") or "")[:10] for line in lines if line.get("startAt")}
+    has_matching_receipt = any(
+        att.get("expenseKind") == "fuel"
+        and _float_or_zero(att.get("fuelPricePerLiter")) > 0
+        and str(att.get("documentDate") or "")[:10] in line_dates
+        for att in (order.get("attachments") or [])
+        if isinstance(att, dict)
+    )
+    checks = [
+        ("fuelType", "fuelPrice", "fuelPriceMode", "consumption", has_matching_receipt),
+        ("secondaryFuelType", "secondaryFuelPrice", "secondaryFuelPriceMode", "secondaryConsumption", False),
+    ]
+    for type_key, price_key, mode_key, consumption_key, skip in checks:
+        fuel_type = str(vehicle.get(type_key) or "")
+        if skip or not fuel_type or fuel_type == "none":
+            continue
+        if str(vehicle.get(mode_key) or "decree") != "decree":
+            continue
+        if _float_or_zero(vehicle.get(consumption_key)) <= 0:
+            continue
+        expected = decree_prices.get(fuel_type)
+        if expected is None:
+            continue
+        actual = _float_or_zero(vehicle.get(price_key))
+        if abs(actual - float(expected)) > 0.005:
+            return "fuel_price_outdated", {
+                "fuelType": fuel_type,
+                "expected": float(expected),
+                "actual": actual,
+                "rateDate": rate_date,
+                "regulationNo": rate.get("regulationNo") or "",
+            }
+    return "", {}
+
+
 def normalize_route_lines_for_submit(order: dict, calc: dict) -> tuple[list[dict], list[dict], str, int | None]:
     raw_lines = order.get("routeLines") if isinstance(order.get("routeLines"), list) else []
     raw_calc_lines = calc.get("lines") if isinstance(calc.get("lines"), list) else []
@@ -5215,6 +5274,9 @@ def submit_travel_order():
     business_error, business_payload = validate_submit_business_fields(trip, lines)
     if business_error:
         return jsonify({"error": business_error, **business_payload}), 400
+    fuel_error, fuel_payload = validate_decree_fuel_prices(order, trip, lines)
+    if fuel_error:
+        return jsonify({"error": fuel_error, **fuel_payload}), 400
 
     order_for_save = {**order, "routeLines": lines}
     sql = """
@@ -5222,7 +5284,20 @@ def submit_travel_order():
         SELECT :'selected_approver_user_id'::uuid AS approver_user_id
       ),
       rate AS (
-        SELECT id FROM travel.legislation_rate_set WHERE code = 'CZ-2026' LIMIT 1
+        -- sada sazeb platna ke dni zacatku cesty (ne pevne CZ-2026)
+        SELECT id FROM (
+          SELECT rs.id, 0 AS priority, rs.valid_from
+          FROM travel.legislation_rate_set rs
+          WHERE rs.is_active
+            AND rs.valid_from <= COALESCE(NULLIF(:'rate_date', '')::date, CURRENT_DATE)
+            AND (rs.valid_to IS NULL OR rs.valid_to >= COALESCE(NULLIF(:'rate_date', '')::date, CURRENT_DATE))
+          UNION ALL
+          SELECT rs.id, 1 AS priority, rs.valid_from
+          FROM travel.legislation_rate_set rs
+          WHERE rs.is_active
+        ) candidates
+        ORDER BY priority, valid_from DESC
+        LIMIT 1
       ),
       saved_order AS (
         INSERT INTO travel.travel_order(
@@ -5281,6 +5356,7 @@ def submit_travel_order():
             expected_expense = EXCLUDED.expected_expense,
             advance_amount = EXCLUDED.advance_amount,
             currency_code = EXCLUDED.currency_code,
+            rate_set_id = EXCLUDED.rate_set_id,
             travel_request_id = EXCLUDED.travel_request_id,
             current_approver_user_id = EXCLUDED.current_approver_user_id,
             final_approver_user_id = EXCLUDED.final_approver_user_id,
@@ -5634,6 +5710,7 @@ def submit_travel_order():
             "destination": trip.get("destination") or "",
             "visited_companies": trip.get("visitedCompanies") or "",
             "companions": trip.get("companions") or "",
+            "rate_date": str(trip.get("startAt") or "")[:10],
             "planned_start_at": trip.get("startAt") or "",
             "planned_end_at": trip.get("endAt") or "",
             "report_date": trip.get("reportDate") or "",
@@ -5734,6 +5811,13 @@ def save_travel_order_draft():
 
     existing_order_id = valid_uuid(order.get("serverId") or order.get("travelOrderId") or "")
     order_no = ensure_unique_order_number(str(order.get("number") or "").strip(), existing_order_id)
+    # koncept smi prepsat jen koncept (opozdene automaticke ulozeni po odeslani / z jineho zarizeni)
+    not_draft = run_psql_json(
+        "SELECT COALESCE(to_jsonb(t), '{}'::jsonb)::text FROM (SELECT status::text AS status FROM travel.travel_order WHERE order_no = :'order_no' AND status <> 'draft' LIMIT 1) t;",
+        {"order_no": order_no},
+    ) or {}
+    if not_draft.get("status"):
+        return jsonify({"error": "order_not_draft", "status": not_draft["status"]}), 409
     trip = order.get("trip") or {}
     snapshot = build_calculation_snapshot(order, calc)
     travel_request_id = valid_uuid(order.get("travelRequestId") or "")
@@ -5880,6 +5964,8 @@ def save_travel_order_draft():
             helios_exported_at = NULL,
             updated_at = now()
         WHERE travel.travel_order.owner_user_id = :'owner_user_id'::uuid
+          -- koncept smi prepsat jen koncept: opozdene automaticke ulozeni nesmi vratit odeslany/schvaleny prikaz
+          AND travel.travel_order.status = 'draft'
         RETURNING id, order_no, updated_at
       ),
       saved_total AS (

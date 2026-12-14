@@ -928,25 +928,36 @@ async function applyTripDateRates(order) {
   }
   const previous = state.rates;
   const next = mergeRates(rate);
-  if (JSON.stringify(previous) === JSON.stringify(next)) return false;
+  const ratesChanged = JSON.stringify(previous) !== JSON.stringify(next);
   state.rates = next;
 
+  // Ceny v prikazu srovnat vzdy, i kdyz se globalni sazby nezmenily: prikaz mohl prevzit cenu
+  // z profilu nebo z doby zalozeni a ta nemusi odpovidat vyhlasce platne ke dni cesty.
+  let orderChanged = false;
   if (canEditOrder(order)) {
-    const vehicle = order.vehicle || {};
+    const vehicle = order.vehicle || (order.vehicle = {});
+    const setIfDifferent = (key, value) => {
+      if (number(vehicle[key]) !== number(value)) {
+        vehicle[key] = value;
+        orderChanged = true;
+      }
+    };
     if (!vehicle.basicKmRate || number(vehicle.basicKmRate) === number(previous.basicKmRate)) {
-      vehicle.basicKmRate = next.basicKmRate;
+      setIfDifferent("basicKmRate", next.basicKmRate);
     }
-    if ((vehicle.fuelPriceMode || "decree") === "decree") {
-      vehicle.fuelPrice = next.fuelPrices[vehicle.fuelType] || 0;
+    if ((vehicle.fuelPriceMode || "decree") === "decree" && vehicle.fuelType) {
+      setIfDifferent("fuelPrice", next.fuelPrices[vehicle.fuelType] || 0);
     }
     if ((vehicle.secondaryFuelPriceMode || "decree") === "decree" && vehicle.secondaryFuelType) {
-      vehicle.secondaryFuelPrice = next.fuelPrices[vehicle.secondaryFuelType] || 0;
+      setIfDifferent("secondaryFuelPrice", next.fuelPrices[vehicle.secondaryFuelType] || 0);
     }
-    touch(order);
-    queueDraftSync(order);
+    if (orderChanged) {
+      touch(order);
+      queueDraftSync(order);
+    }
   }
-  saveState();
-  return true;
+  if (ratesChanged || orderChanged) saveState();
+  return ratesChanged || orderChanged;
 }
 
 async function refreshTripDateRates(order) {
@@ -3331,6 +3342,11 @@ async function syncDraftToServer(order) {
       method: "POST",
       body: JSON.stringify({ order, calculation }),
     });
+    if (response.status === 409) {
+      // prikaz uz na serveru neni koncept (odeslany jinde / mezitim): nacist skutecny stav, dal neukladat
+      refreshOwnedOrderStatuses().then(() => render()).catch(() => {});
+      return false;
+    }
     if (!response.ok) return false;
     const payload = await response.json().catch(() => ({}));
     const saved = payload.saved || {};
@@ -6032,6 +6048,13 @@ async function submitOrderForApproval(order) {
   if (routeValidation.lines.length !== order.routeLines.length) {
     order.routeLines = routeValidation.lines;
   }
+  // sazby a ceny PHM podle data cesty (zacatek se mohl posunout podle jizd)
+  await applyTripDateRates(order);
+  // odeslani posila cely prikaz; cekajici automaticke ulozeni konceptu by ho mohlo predbehnout
+  if (draftSyncTimers.has(order.id)) {
+    clearTimeout(draftSyncTimers.get(order.id));
+    draftSyncTimers.delete(order.id);
+  }
   if (routeValidation.tripDatesSynced) {
     showToast(`Začátek a konec cesty jsem podle jízd nastavila na ${formatDateTime(order.trip.startAt)} – ${formatDateTime(order.trip.endAt)}.`, "info", 7000);
   }
@@ -6259,6 +6282,9 @@ function submitErrorMessageSafe(code, payload = {}) {
   if (code === "missing_travel_request") return "Pro založení cestovního příkazu nejdřív vyber schválenou žádost o cestu.";
   if (code === "travel_request_not_approved") return "Vybraná žádost není schválená, nebo nepatří přihlášenému uživateli.";
   if (code === "no_accountant_available") return "Není dostupná žádná aktivní účetní pro kontrolu cestovního příkazu.";
+  if (code === "fuel_price_outdated") {
+    return `Cena paliva (${fuelLabel(payload.fuelType)}) neodpovídá vyhlášce platné ke dni cesty ${formatDateOnly(payload.rateDate)}: má být ${formatCurrency(payload.expected)} za jednotku, v příkazu je ${formatCurrency(payload.actual)}. Obnov stránku (F5) a pošli příkaz znovu.`;
+  }
   return submitErrorMessage(code, payload);
 }
 
@@ -8441,6 +8467,15 @@ function initHelpPanel() {
         <button class="help-sheet-close" type="button" aria-label="Zavřít">×</button>
       </div>
       <div class="help-sheet-body">
+        <div class="help-video">
+          <div class="help-video-title">
+            <strong>Videonávod: jak vyřídit služební cestu</strong>
+            <span>4:39 · od přihlášení přes žádost až po odeslání příkazu</span>
+          </div>
+          <video id="helpVideo" controls preload="none" playsinline poster="./media/navod-zamestnanec.jpg">
+            <source src="./media/navod-zamestnanec.mp4" type="video/mp4" />
+          </video>
+        </div>
         ${HELP_CONTENT.map((section, index) => `
           <details class="help-section" ${index === 0 ? 'open' : ''}>
             <summary>${escapeHtml(section.title)}</summary>
@@ -8454,6 +8489,13 @@ function initHelpPanel() {
 
   // Event handlers
   fab.addEventListener('click', () => openHelpSheet());
+  document.getElementById('videoGuideBtn')?.addEventListener('click', () => {
+    openHelpSheet();
+    const body = sheet.querySelector('.help-sheet-body');
+    if (body) body.scrollTop = 0;
+    const video = document.getElementById('helpVideo');
+    if (video) video.play().catch(() => {});
+  });
   sheet.querySelector('.help-sheet-overlay').addEventListener('click', () => closeHelpSheet());
   sheet.querySelector('.help-sheet-close').addEventListener('click', () => closeHelpSheet());
 
@@ -8478,6 +8520,8 @@ function closeHelpSheet() {
   if (sheet) {
     sheet.classList.remove('help-sheet-open');
     document.body.style.overflow = ''; // Restore body scroll
+    const video = document.getElementById('helpVideo');
+    if (video && !video.paused) video.pause();
   }
 }
 
